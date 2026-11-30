@@ -13,8 +13,8 @@ Neuromorphic-inspired network to count and classify takeoffs, landings, and touc
 
 Note: Elite energy effiency is not yet tested; currently simulated completely with SuperNeuroMAT.        
 
-Latest changes (11/18) - Dynamic zones active, accurate. 
-Additional changes to tiles on network, used in testing and, for now, working great! Currently needs a seeded initial zones, which then gets moved as needed with a neighbor system. Not the best in the long term, so I am planning to replace it with a model that can start counting from scratch; plug & play. Also, created blocks on tiles that are noisy and likely shrubs, model currently flags water consistently (good thing!).
+Latest changes (11/29) - Fixed go around counted as touch/go, new troubleshooting tools, ac_class_tests.py
+Fixed go around counted as touch & go thanks to new troubleshooting tool I created, which makes it easy to evaluate what is possibly vetoing or over-powering certain neurons during events that should be counted, but aren't. You can also use it on miscounted events. Ultimatelt, the issue came down to vetos, logic errors, and minor syntax. Created ac_class_tests.py, an exercise of my OpenCV knowledge. Came back with some files on stats on blobs which could be used for future aircraft classification! Added list of potential to the changelog, planning to start implement next changelog. 
 
 ## License
 [PolyForm Noncommercial 1.0.0](LICENSE): free for personal, educational, and research use. Commercial use requires permission. Contact: aymanaghel@gmail.com
