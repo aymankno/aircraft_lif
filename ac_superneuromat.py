@@ -1075,9 +1075,7 @@ print(f"Video testing . . . {get_time()}")
 snn.stdp_setup(Apos, Aneg, positive_update=False, negative_update=False) # turn off stdp training; now in testing
 snn.reset()                                                              # to clear spike history for accurate spike counts.
 
-need_diagnostic = False
-if need_diagnostic == True:
-
+if troubleshoot == True:
     frame_num = run_model(video10, reverse_video=False)                  # simulates as it goes
     print()
     print("NEAR Descent layer", snn.ispikes[0:frame_num, descent_near_ids ].sum())
@@ -1138,9 +1136,7 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
     print("Operations:", landings + takeoffs + 2 * touch_gos) # In FAA reporting, touch/go count as 2 movements
 
     if diagnostic_enabled == True:
-        print_zones(snn.spike_train[-1])                                     # zones at the end of this video
-
-    if diagnostic_enabled == True:
+        print_zones(snn.spike_train[-1])
         print("frames:", frame_num, " blob_detected:", rows[:, blob_detected_layer[0].idx].sum(),
         " descent_near:", rows[:, descent_near_layer[0].idx].sum(), " ascent_near:", rows[:, ascent_near_layer[0].idx].sum(),
         " descent_far:", rows[:, descent_far_layer[0].idx].sum(), "  ascent_far:", rows[:, ascent_far_layer[0].idx].sum())
@@ -1222,13 +1218,13 @@ print(f"VIDEO10 finished . . . {get_time()}")
 
 unlabeled_videos = [video1, video2, video3, video4, video5, video6, video7, video8]
 
-#print(f"Unlabeled tests (fwd) at {get_time()}")
-#idx = 0
-#for video in unlabeled_videos:
-#    print()
-#    print(f"Video {idx+1}")
-#    test_video(video, None, diagnostic_enabled=troubleshoot, reversed=False)
-#    idx += 1
+print(f"Unlabeled tests (fwd) at {get_time()}")
+idx = 0
+for video in unlabeled_videos:
+    print()
+    print(f"Video {idx+1}")
+    test_video(video, None, diagnostic_enabled=troubleshoot, reversed=False)
+    idx += 1
 
 elapsed = time.time() - start_time
 full_time_mins = int(elapsed // 60)
