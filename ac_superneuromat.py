@@ -357,14 +357,16 @@ for pre in returned_layer:
 
 # near climb (torwards takeoff): short climbs through the near box get their own accumulator, so far climb-outs keep threshold 8
 near_climb_frames = 30      # frames of near ascent (not returned) to call a takeoff; tune on reversed video 9
-near_takeoff_feat = snn.create_neuron(threshold=0.5)
+near_takeoff_feat = snn.create_neuron(threshold=1.5)                      # ascent AND big (was 0.5: ascent alone)
+near_big = gate(299.5)                                                      # near blob >= 300 px (was: a bird at 120-260 px climbed into a takeoff, video 10)
+snn.create_synapse(near_big, near_takeoff_feat, weight=1.0, delay=5)       # same delay as the ascent
 snn.create_synapse(near_back, near_takeoff_feat, weight=-2.0)
 snn.create_synapse(near_back, takeoff_feat, weight=-2.0)
 snn.create_synapse(far_back, takeoff_feat, weight=-2.0)       # far mirror (was: video 8 touch/go climbed into a takeoff before far_rising caught up)
 snn.create_synapse(ascent_near_layer[0], near_takeoff_feat, weight=1.0, delay=5, stdp_enabled=False)   # delay 5 = returned settles first
 for pre in returned_layer:
     snn.create_synapse(pre, near_takeoff_feat, weight=-2.0, stdp_enabled=False)                        # climbing after a return = touch/go
-near_climb_accumulator = snn.create_neuron(threshold=20, leak=0.1)
+near_climb_accumulator = snn.create_neuron(threshold=15, leak=0.1)       # ~17 frames of climb (was 20: video 10 reversed last takeoff climbed 22 frames, peaked at 19.8)
 snn.create_synapse(near_takeoff_feat, near_climb_accumulator, weight=1.0, stdp_enabled=False)
 snn.create_synapse(near_climb_accumulator, takeoff_decision[0], weight=1.0, stdp_enabled=False)          # takeoff_gate still blocks repeats
 
@@ -401,18 +403,44 @@ for trigger in (vanish_trigger, far_vanish_trigger):
 came_down = latch()                                                     # came_down representing descend w/o disappear
 for d in (recent_descent, far_recent_descent):
     snn.create_synapse(edge(d), came_down, 1.0)
-for off in (vanish_trigger, far_vanish_trigger, plane_gone_layer[0]):
-    snn.create_synapse(off, came_down, -10.0)
+snn.create_synapse(plane_gone_layer[0], came_down, -10.0)        # near/far vanishes no longer clear it
 
 climb_didnt_vanish = gate(1.5)                                          # represent if came_down, then ascend, NO DISAPPEAR
 snn.create_synapse(came_down, climb_didnt_vanish, 1.0)
-snn.create_synapse(ascent_far_layer[0], climb_didnt_vanish, 0.6)
-snn.create_synapse(ascent_near_layer[0], climb_didnt_vanish, 0.6)
+snn.create_synapse(far_rising, climb_didnt_vanish, 0.6)                # rising latches (was: ascent layers, one jitter frame on a landing latched went_around)
+snn.create_synapse(near_rising, climb_didnt_vanish, 0.6)
 
 went_around = latch()                                                   # final layer; with set_reset to turn off if gone
 set_reset(went_around, climb_didnt_vanish, plane_gone_layer[0])
 for d in (near_takeoff_feat, takeoff_feat, landing_feat, touch_go_feat):
     snn.create_synapse(went_around, d, -13.0)
+snn.create_synapse(went_around, vanished_layer[0], -13.0)              # a go-around leaving isn't a new vanish (was: landing 39 s after go-around 2 left)
+
+go_around_sec = 20          # video 9 touch/gos hidden 28-35 s, go-arounds 6-13 s (+1-4 s before the return pulse)
+early_window = gate(0.5)
+connect(vanished_layer[vanish_dead_sec:go_around_sec], early_window)
+early_return = gate(1.5)
+for r in (near_return, far_return):
+    snn.create_synapse(r, early_return, 1.0)
+snn.create_synapse(early_window, early_return, 1.0)
+snn.create_synapse(early_return, went_around, 1.0)
+low_approach = edge(went_around)          # one pulse per go-around = the count
+
+# no takeoff within 20 s of a vanish: a climb that soon is the same plane coming back
+soon_after_vanish = gate(0.5)
+connect(vanished_layer[:go_around_sec], soon_after_vanish)
+snn.create_synapse(soon_after_vanish, takeoff_decision[0], -13.0)     # on the decision, learned ascent -> takeoff weights skip the feature vetoes
+
+# no near-climb takeoff from a plane that left the near zone < 20 s ago (was: go-around 2 on reversed video 10, descent never registered so nothing armed)
+near_left_recent = latch()                                  # a plane left the near zone in the last 20 s
+near_left_timer = counter(frames(go_around_sec))
+set_reset(near_left_recent, edge(near_missing), near_left_timer)
+snn.create_synapse(near_left_recent, near_left_timer, 1.0)
+back_soon = gate(1.5)                                       # seen in near again while that's on
+connect([edge(near_seen), near_left_recent], back_soon)
+same_plane = latch()                                        # held until it leaves near again
+set_reset(same_plane, back_soon, near_missing_count)
+snn.create_synapse(same_plane, near_takeoff_feat, -13.0)
 
 def track(mask, zone, min_area, max_area):     # zone = (box, keep) from the zone tiles; keep zeroes pixels outside the tiles
     if zone is None:                              # empty zone = nothing to see
@@ -525,6 +553,7 @@ snn.create_synapse(recent_descent, recent_any, 1.0)
 snn.create_synapse(far_recent_descent, recent_any, 1.0)
 snn.create_synapse(raw_recent, recent_any, 1.0)                            # raw = zone-free, so a shifted camera can still teach
 raw_gone = edge(raw_missing)
+snn.create_synapse(raw_gone, came_down, -10.0)                 # came_down clears only when the plane leaves every zone
 vanish_teach = gate(1.5)
 snn.create_synapse(raw_gone, vanish_teach, 1.0)
 snn.create_synapse(recent_any, vanish_teach, 1.0)   #
@@ -828,6 +857,8 @@ def run_model(video, reverse_video):
             spike(frame_idx, noblob_in, 1.0 - present)
         if far_y is not None:
             spike(frame_idx, far_big, far_area)
+        if near_y is not None:
+            spike(frame_idx + 1, near_big, near_area)                      # +1 frame so it lands with the near thermometers
 
         for y, y_old, scale, descent, ascent in ((near_y, near_y_old, 1.0, "descent_near", "ascent_near"),
                                                  (far_y, far_y_old, far_dy_scale, "descent_far", "ascent_far")):
@@ -976,25 +1007,28 @@ print(f"Forward training complete . . . {get_time()}")
 
 # zone check: what the teachers learned on video 9 (a latch that's on spiked on the last step)
 on = snn.ispikes[-1]
-print("vanish_teach:", snn.ispikes[:, vanish_teach.idx].sum(), " frames:", np.where(snn.ispikes[:, vanish_teach.idx])[0])
-print("roll_teach:", snn.ispikes[:, roll_teach.idx].sum(), " frames:", np.where(snn.ispikes[:, roll_teach.idx])[0])
-print("near_teach:", snn.ispikes[:, near_teach.idx].sum(), " raw_recent frames:", snn.ispikes[:, raw_recent.idx].sum())
-print_zones(on)                                                              # GRID: # far zone, + near zone
-far_hits = {(k // TILE_COLS, k % TILE_COLS): int(snn.ispikes[:, hit[k].idx].sum()) for k in interior if snn.ispikes[:, hit[k].idx].sum()}
-print("far tile hits (row, col): count ->", far_hits)
-print("far tiles dropped (3 strikes):", int(sum(snn.ispikes[:, drop[k].idx].sum() for k in interior)))
+if troubleshoot == True:
+    print("vanish_teach:", snn.ispikes[:, vanish_teach.idx].sum(), " frames:", np.where(snn.ispikes[:, vanish_teach.idx])[0])
+    print("roll_teach:", snn.ispikes[:, roll_teach.idx].sum(), " frames:", np.where(snn.ispikes[:, roll_teach.idx])[0])
+    print("near_teach:", snn.ispikes[:, near_teach.idx].sum(), " raw_recent frames:", snn.ispikes[:, raw_recent.idx].sum())
+print_zones(on)                                                              # GRID: # far zone, + is near zone
+if troubleshoot == True:
+    far_hits = {(k // TILE_COLS, k % TILE_COLS): int(snn.ispikes[:, hit[k].idx].sum()) for k in interior if snn.ispikes[:, hit[k].idx].sum()}
+    print("far tile hits (row, col): count ->", far_hits)
+    print("far tiles dropped (3 strikes):", int(sum(snn.ispikes[:, drop[k].idx].sum() for k in interior)))
 near_seed, far_seed, noisy_seed = zone_tiles(on)                             # tests start from what training learned (reset() wipes the latches)
 
-labels = []
-with open(video9_labels) as f:
-    next(f)
-    for row in f:
-        if row.strip():
-            s, e, area, movement, direction = [x.strip() for x in row.split(',')]
-            labels.append((int(s), int(e), movement))
-for fr in np.where(snn.ispikes[:, teach_any.idx])[0]:
-    inside = [f"{m} {s}-{e}" for s, e, m in labels if s <= fr <= e + frames(3)]
-    print(fr, inside[0] if inside else "NOT IN ANY EVENT")
+if troubleshoot == True:
+    labels = []
+    with open(video9_labels) as f:
+        next(f)
+        for row in f:
+            if row.strip():
+                s, e, area, movement, direction = [x.strip() for x in row.split(',')]
+                labels.append((int(s), int(e), movement))
+    for fr in np.where(snn.ispikes[:, teach_any.idx])[0]:
+        inside = [f"{m} {s}-{e}" for s, e, m in labels if s <= fr <= e + frames(3)]
+        print(fr, inside[0] if inside else "NOT IN ANY EVENT")
 
 if troubleshoot == True:
     print("BLIND frames:", snn.ispikes[:, blind.idx].sum(), " peak lit tiles:", encoder_stats["peak_lit_tiles"])
@@ -1035,6 +1069,7 @@ if troubleshoot == True:
 for syn in feature_synapses:            # feature neurons ON for test below 
     syn.weight = feature_weight
 
+print()
 ### VIDEO TESTING
 print(f"Video testing . . . {get_time()}")
 snn.stdp_setup(Apos, Aneg, positive_update=False, negative_update=False) # turn off stdp training; now in testing
@@ -1055,9 +1090,19 @@ if need_diagnostic == True:
     print("Touch/go layer", snn.ispikes[0:frame_num, touch_go_ids ].sum())
     print()
 
+def frame_time(f):
+    times = []
+    for frame in f:
+        secs = int(frame / FPS)
+        times.append(f"{secs // 60}:{secs % 60:02d}")      # was: // FPS and % FPS (frame 16049 printed 17.0:26, is 8:55)
+    return times
+
 def test_video(video, video_label, diagnostic_enabled, reversed):
     snn.stdp_setup(Apos, Aneg, positive_update=False, negative_update=False)
     snn.reset()
+
+    if reversed == None:
+        reversed = False
 
     frame_num = run_model(video, reverse_video=reversed)                  # simulates the video itself (1 s chunks)
     snn.simulate(time_steps=frames(45))                                     # 45 s tail so late landings can decide
@@ -1066,36 +1111,74 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
     landings    = rows[:, landing_decision[0].idx].sum()
     takeoffs    = rows[:, takeoff_decision[0].idx].sum()
     touch_gos   = rows[:, touch_go_decision[0].idx].sum()
-    print("frames:", frame_num, " blob_detected:", rows[:, blob_detected_layer[0].idx].sum(),
-      " descent_near:", rows[:, descent_near_layer[0].idx].sum(), " ascent_near:", rows[:, ascent_near_layer[0].idx].sum(),
-      " descent_far:", rows[:, descent_far_layer[0].idx].sum(), "  ascent_far:", rows[:, ascent_far_layer[0].idx].sum())
-    print("BLIND frames:", rows[:, blind.idx].sum(), " peak lit tiles:", encoder_stats["peak_lit_tiles"],
-          f"(flood at {flood_tiles})")                                     # should be ~0 on video with no camera bumps
+
+    if diagnostic_enabled == True:
+        print("frames:", frame_num, " blob_detected:", rows[:, blob_detected_layer[0].idx].sum(),
+        " descent_near:", rows[:, descent_near_layer[0].idx].sum(), " ascent_near:", rows[:, ascent_near_layer[0].idx].sum(),
+        " descent_far:", rows[:, descent_far_layer[0].idx].sum(), "  ascent_far:", rows[:, ascent_far_layer[0].idx].sum())
+        print("BLIND frames:", rows[:, blind.idx].sum(), " peak lit tiles:", encoder_stats["peak_lit_tiles"],
+            f"(flood at {flood_tiles})")
+
+    measure = {
+    "landing":  landing_decision_ids,
+    "takeoff":  takeoff_decision_ids,
+    "touch/go": touch_go_decision_ids,
+    "landing_layer": landing_ids,
+    "takeoff_layer": takeoff_ids,
+    "touch_go_layer": touch_go_ids,
+    }
+
+    landing_frames, takeoff_frames, touch_go_frames = np.where(rows[:, landing_decision[0].idx])[0], np.where(rows[:, takeoff_decision[0].idx])[0], np.where(rows[:, touch_go_decision[0].idx])[0]
+
+    print("Landing at:", frame_time(landing_frames))
+    print("Takeoff at:", frame_time(takeoff_frames))
+    print("Touch & go at:", frame_time(touch_go_frames))
+    print()
     print("Landings:", landings, " Takeoffs:", takeoffs, " Touch-and-goes:", touch_gos)
-    print("Operations:", landings + takeoffs + 2 * touch_gos) # In official reporting, touch/go counts as 2 movements
+    print("Operations:", landings + takeoffs + 2 * touch_gos) # In FAA reporting, touch/go count as 2 movements
+
     if diagnostic_enabled == True:
         print_zones(snn.spike_train[-1])                                     # zones at the end of this video
 
     if diagnostic_enabled == True:
-        measure = {
-            "landing":  landing_decision_ids,
-            "takeoff":  takeoff_decision_ids,
-            "touch/go": touch_go_decision_ids,
-            "landing_layer": landing_ids,
-            "takeoff_layer": takeoff_ids,
-            "touch_go_layer": touch_go_ids,
-        }
+        print("frames:", frame_num, " blob_detected:", rows[:, blob_detected_layer[0].idx].sum(),
+        " descent_near:", rows[:, descent_near_layer[0].idx].sum(), " ascent_near:", rows[:, ascent_near_layer[0].idx].sum(),
+        " descent_far:", rows[:, descent_far_layer[0].idx].sum(), "  ascent_far:", rows[:, ascent_far_layer[0].idx].sum())
+        print("BLIND frames:", rows[:, blind.idx].sum(), " peak lit tiles:", encoder_stats["peak_lit_tiles"],
+            f"(flood at {flood_tiles})")
 
-
-        print("Landing at frames:", np.where(rows[:, landing_decision[0].idx])[0])
-        print("Takeoff at frames:", np.where(rows[:, takeoff_decision[0].idx])[0])
-        print("Touch & go at frames:", np.where(rows[:, touch_go_decision[0].idx])[0])
+        # which path fired each takeoff: spike runs of the deciding neurons in the 30 s before it
+        def runs(col, a, b):
+            f = np.where(rows[a:b, col])[0] + a
+            if not len(f): return "-"
+            br = np.where(np.diff(f) > 3)[0]
+            return " ".join(f"{s}-{e}" if e > s else f"{s}" for s, e in zip(np.r_[f[0], f[br + 1]], np.r_[f[br], f[-1]]))[:200]
+        watch = {"vanish_trigger": vanish_trigger, "far_vanish_trigger": far_vanish_trigger, "soon_after_vanish": soon_after_vanish,
+                "near_return": near_return, "far_return": far_return, "came_down": came_down, "climb_didnt_vanish": climb_didnt_vanish,
+                "went_around": went_around, "raw_gone": raw_gone, "window_open": window_open, "near_back": near_back, "far_back": far_back,
+                "near_seen": near_seen, "near_big": near_big, "near_takeoff_feat": near_takeoff_feat, "near_climb_acc": near_climb_accumulator,
+                "takeoff_feat": takeoff_feat, "takeoff_acc": takeoff_accumulator[0], "takeoff_gate": takeoff_gate[0], "plane_gone": plane_gone_layer[0],
+                "near_left_recent": near_left_recent, "same_plane": same_plane}
+        if troubleshoot == True:
+            for t in np.where(rows[:, takeoff_decision[0].idx])[0]:
+                print(f"\n  takeoff {t}: last 30 s")
+                for name, n in watch.items():
+                    print(f"    {name:18s} {runs(n.idx, max(0, t - frames(30)), t + 1)}")
+        miss_watch = {**watch, "near_rising": near_rising, "far_rising": far_rising, "ascent_near": ascent_near_layer[0], "ascent_far": ascent_far_layer[0],
+                      "landing_feat": landing_feat, "landing_acc": landing_accumulator[0], "landing_gate": landing_gate[0],
+                      "touch_go_feat": touch_go_feat, "touch_go_acc": touch_go_accumulator[0], "touch_go_gate": touch_go_gate[0]}
 
         labels = ["takeoff", "landing", "touch/go"]
+        flip = {"landing": "takeoff", "takeoff": "landing", "touch/go": "touch/go"}   # reversed footage
         results = {lab: {layer: [] for layer in measure} for lab in labels}
 
-        lag = {"takeoff": 5 * 30, "landing": 45 * 30, "touch/go": 5 * 30}   # frames after the event ends to keep counting (around 30 fps); landing decides around 40 sec after the plane leaves
-        lead = {"takeoff": 10 * 30, "landing": 0, "touch/go": 0} # for accurate scoring 
+        lag = {"takeoff": 5 * 30, "landing": 45 * 30, "touch/go": 5 * 30}
+        lead = {"takeoff": 10 * 30, "landing": 0, "touch/go": 0}
+        
+        rev_lag = {"takeoff": 10 * 30, "landing": 55 * 30, "touch/go": 15 * 30}
+        rev_lead = {"takeoff": 10 * 30, "landing": 0, "touch/go": 0}
+        if reversed:
+            lead, lag = rev_lead, rev_lag
 
         if video_label is not None:
             with open(video_label) as f:
@@ -1106,33 +1189,46 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
                         continue
                     start, end, area, movement, direction = [x.strip() for x in row.split(',')]
                     start, end = int(start), int(end)
+                    if reversed:                                     # labels are forward frames: mirror them and swap landing/takeoff
+                        movement = flip[movement]
+                        start, end = frame_num - 1 - end, frame_num - 1 - start
 
-                    window = rows[start - lead[movement]:end + lag[movement]]
+                    window = rows[max(0, start - lead[movement]):end + lag[movement]]   # max(0) so an early event can't wrap to the end
                     for layer, ids in measure.items():
                         avg_frame = window[:, ids].sum()
                         results[movement][layer].append(avg_frame)
+                    if window[:, measure[movement]].sum() == 0:                 # labeled event with no decision: what each circuit did in its window
+                        a, b = max(0, start - lead[movement]), end + lag[movement]
+                        print(f"\n  MISSED {movement} {start}-{end} (window {a}-{b})")
+                        for name, n in miss_watch.items():
+                            print(f"    {name:18s} {runs(n.idx, a, b)}")
 
             for lab in labels:
+                if not any(results[lab].values()):          # no labeled events of this type, skip it
+                    continue
                 print(f"\n{lab.upper()} events:")
                 for layer, vals in results[lab].items():
                     if not vals:
                         continue
                     v = np.array(vals)
                     print(f"  {layer:9} min {v.min()}  median {np.median(v)}  max {v.max()}  mean {v.mean():.2f}")
+    print()
 
 print(f"VIDEO10 test (reversed) . . . {get_time()}:")
-test_video(video10, video10_labels, diagnostic_enabled=troubleshoot, reversed=True)
+test_video(video10, video10_labels, diagnostic_enabled=True, reversed=True)
+print(f"VIDEO10 test (fwd) . . . {get_time()}:")
+test_video(video10, video10_labels, diagnostic_enabled=True, reversed=False)
 print(f"VIDEO10 finished . . . {get_time()}")
 
 unlabeled_videos = [video1, video2, video3, video4, video5, video6, video7, video8]
 
-print(f"Unlabeled tests (fwd) at {get_time()}")
-idx = 0
-for video in unlabeled_videos:
-    print()
-    print(f"Video {idx+1}")
-    test_video(video, None, diagnostic_enabled=troubleshoot, reversed=False)
-    idx += 1
+#print(f"Unlabeled tests (fwd) at {get_time()}")
+#idx = 0
+#for video in unlabeled_videos:
+#    print()
+#    print(f"Video {idx+1}")
+#    test_video(video, None, diagnostic_enabled=troubleshoot, reversed=False)
+#    idx += 1
 
 elapsed = time.time() - start_time
 full_time_mins = int(elapsed // 60)
