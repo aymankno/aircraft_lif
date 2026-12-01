@@ -187,17 +187,17 @@ Future changes: No neigbors system!! Fix the miscounted go-around to be nothing 
 ### Fixed the go around being counted as a touch & go, chose to keep neighbor system, steps for aircraft classification - 11/29/2026
 Over the holidays when I took a break from this project, I reflected and decided that the neighbor system should stay. I initially made it simply because I lacked the knowledge to create my initial goal: being able to set the camera down at any airport without setup & it being capable of creating it's own zoning from scratch. I feel that now, I have the theoretical knowledge to create that, but it isn't needed. The point of dynamic tiles is for subtle shifting rather than drastic changes. The neighbor system works well because it prevents the model from choosing the noise explicitly for counting, and it's generally going to set the model on the right track. Seeding may sound annoying, but it ends up being a simple, short code for setup of cameras that would take less than 30 seconds to set up. So, the neighbor system stays, although I am planning to have some type of crash-detection in case the model is frequently seeing raw blobs or none at all to message airport managers to let them know the camera is obstructed, fell over, or both! An error message over SMS, something to worry about later. Today, I spent quite a long time working on fixing go arounds being counted as touch and goes, which then led to changes to the scoring system and 'cosmetic' changes. Ultimately, to fix the go-around, I had to create a low approach detection system, wire some synapses that seem obvious in hindsight (including a LOT of vetos), and wire things I simply forgot about. That is including changing near_takeoff_feat's thresh, adding a new sizing mechanism due to bird (near_big: near blob has to be >= 300), and changing other accumulators since dy was different for rev/fwd. I added some pretty detailed notes for my changes in lines 417-443: heavy logic for timing of events during touch & goes, and events that are going to happen after one. I chose the specific values after getting mins, median from seperate file. Also, adding some smaller changes including a pretty detailed troubleshooting mech in test_video to allow for easy see-ing of what is vetoing / overpowering during events that are supposed to be counted. Currently gated under a troubleshoot boolean, but likely going to change it to automatically show if an event is supposed to be counted but wasn't (missed). More small changes, including changing events at frames x, y, z to times.. easier to double-check if events were counted at right times (an issue in video10!).
 
-Notes: Courtesy ac_class_tests.py, aircraft classification input layers likely going to be as follows:
-            - Wake: sound, motion, helicopter sound
-            - Audio (hz; less likely)
-            - Speed: time between tile rows (near)
-            - Shrink rate: blob width change per frame (near)
-            - Climb rate: far dy over a 1 s window (far)
-            - Wingspan: blob width at a fixed tile (near)
-            - Wing position; (offset in ac_class_tests.py)
-            - * Engines; not sure how to with OpenCV yet (maybe NACELLE?)
-            - * Tail; OpenCV need to read up, not sure (near)
-            - Off path: blob outside the learned path tiles FOR HELI
-            - Hover: dy w/o dx
+Notes: Courtesy ac_class_tests.py, aircraft classification input layers likely going to be as follows:          
+            - Wake: sound, motion, helicopter sound              
+            - Audio (hz; less likely)           
+            - Speed: time between tile rows (near)          
+            - Shrink rate: blob width change per frame (near)         
+            - Climb rate: far dy over a 1 s window (far)        
+            - Wingspan: blob width at a fixed tile (near)       
+            - Wing position; (offset in ac_class_tests.py)         
+            - * Engines; not sure how to with OpenCV yet (NACELLE?)          
+            - * Tail; OpenCV need to read up, not sure (near)          
+            - Off path: blob outside the learned path tiles FOR HELI        
+            - Hover: dy w/o dx           
 
 Future changes: Above changes with aircraft classification, more footage at local airfield (DKX), and read up on OpenCV to figure out how to do the ones with stars (*). Use ac_class_tests for stats when working on aircraft classification, keeping in mind all footage from same location (EXCEPT video1, video2 zoomed in while others zoomed out)
