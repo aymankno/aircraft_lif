@@ -1,7 +1,7 @@
-start,end,area,movement,direction
-689,988,near,landing,away
-9949,10489,far,takeoff,away
-13935,14834,far,takeoff,away
-24125,24425,near,landing,away
-36263,36622,near,landing,away
-38960,40159,far,takeoff,away
+start,end,area,movement,direction,aircraft
+689,988,near,landing,away,single_piston
+9949,10489,far,takeoff,away,single_piston
+13935,14834,far,takeoff,away,single_piston
+24125,24425,near,landing,away,single_piston
+36263,36622,near,landing,away,single_piston
+38960,40159,far,takeoff,away,single_piston
