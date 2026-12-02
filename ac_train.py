@@ -55,7 +55,7 @@ with open(video9_labels) as f:
         row = row.strip()
         if not row:
             continue
-        start, end, area, movement, direction = [x.strip() for x in row.split(',')]
+        start, end, area, movement, direction = [x.strip() for x in row.split(',')][:5]   # 6th column = aircraft type
         start, end = int(start), int(end)
         for f_idx in range(start, end, 11):
             teacher_count[movement] += 1
