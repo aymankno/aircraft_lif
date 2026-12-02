@@ -911,8 +911,18 @@ def run_forward(video):
 
 encoder_stats = {"peak_lit_tiles": 0}     # print only, never goes back into the SNN
 
+certainty_sec = 30                # run-up looked at before decision
+event_accs = {"landing": [landing_accumulator[0]], "takeoff": [takeoff_accumulator[0], near_climb_accumulator], "touch/go": [touch_go_accumulator[0]]}
+acc_list = [n for accs in event_accs.values() for n in accs]
+acc_idx = [n.idx for n in acc_list]
+acc_trace = []
+
+def record_acc(snn, tick, time_steps):
+    acc_trace.append(snn._internal_states[acc_idx].copy())
+
 def run_model(video, reverse_video):
     source = run_reverse(video) if reverse_video else run_forward(video)
+    acc_trace.clear()
     backSub = cv2.createBackgroundSubtractorMOG2()
 
     min_far_area = 10
@@ -958,7 +968,7 @@ def run_model(video, reverse_video):
         mask = backSub.apply(gray)
         if frame_idx % ZONE_SYNC == 0:                                     # every 1 s: simulate what's queued, read the zone latches
             if frame_idx > pos[0]:
-                snn.simulate(time_steps=frame_idx - pos[0])
+                snn.simulate(time_steps=frame_idx - pos[0], callback=record_acc)
                 pos[0] = frame_idx
                 near_tiles, far_tiles, noisy_tiles = zone_tiles(snn.spike_train[-1])
             near_see, far_see, raw_see = tracked(near_tiles, far_tiles, noisy_tiles)
@@ -1088,7 +1098,7 @@ def run_model(video, reverse_video):
         frame_idx += 1
 
     if frame_idx > pos[0]:
-        snn.simulate(time_steps=frame_idx - pos[0])                        # last partial chunk
+        snn.simulate(time_steps=frame_idx - pos[0], callback=record_acc)   # last partial chunk
     return frame_idx
     
 # Near
@@ -1274,6 +1284,21 @@ def frame_time(f):
         times.append(f"{secs // 60}:{secs % 60:02d}")      # was: // FPS and % FPS (frame 16049 printed 17.0:26, is 8:55)
     return times
 
+def certainty(rows, t, event):    # each accumulator's peak in the run-up as % of its threshold (100 if it fired), certainty = this event's % - best other event's %
+    a = max(0, t - frames(certainty_sec))
+    trace = np.array(acc_trace[a:t + 2])
+    pct = {}
+    for name, accs in event_accs.items():
+        levels = []
+        for n in accs:
+            if rows[a:t + 1, n.idx].any():
+                levels.append(100.0)
+            else:
+                levels.append(100 * max(trace[:, acc_list.index(n)].max(), 0) / n.threshold)
+        pct[name] = max(levels)
+    best_other = max(p for name, p in pct.items() if name != event)
+    return max(pct[event] - best_other, 0), pct
+
 def test_video(video, video_label, diagnostic_enabled, reversed):
     snn.stdp_setup(Apos, Aneg, positive_update=False, negative_update=False)
     snn.reset()
@@ -1282,7 +1307,7 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
         reversed = False
 
     frame_num = run_model(video, reverse_video=reversed)                  # simulates the video itself (1 s chunks)
-    snn.simulate(time_steps=frames(45))                                     # 45 s tail so late landings can decide
+    snn.simulate(time_steps=frames(45), callback=record_acc)                # 45 s tail so late landings can decide
     rows = snn.ispikes[0 : frame_num + frames(45)]
 
     landings    = rows[:, landing_decision[0].idx].sum()
@@ -1310,6 +1335,10 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
     print("Landing at:", frame_time(landing_frames))
     print("Takeoff at:", frame_time(takeoff_frames))
     print("Touch & go at:", frame_time(touch_go_frames))
+    for label, event, decided in (("Landing", "landing", landing_frames), ("Takeoff", "takeoff", takeoff_frames), ("Touch & go", "touch/go", touch_go_frames)):
+        for t in decided:
+            c, pct = certainty(rows, t, event)
+            print(f"  {label} {frame_time([t])[0]}  certainty {c:.0f}%  (" + ", ".join(f"{name} {p:.0f}%" for name, p in pct.items()) + ")")
     print()
     print("Landings:", landings, " Takeoffs:", takeoffs, " Touch-and-goes:", touch_gos)
     print("Operations:", landings + takeoffs + 2 * touch_gos) # In FAA reporting, touch/go count as 2 movements
