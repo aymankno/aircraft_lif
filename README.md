@@ -13,8 +13,8 @@ Neuromorphic-inspired network to count and classify takeoffs, landings, and touc
 
 Note: Elite energy effiency is not yet tested; currently simulated completely with SuperNeuroMAT.        
 
-Latest changes (11/29) - Fixed go around counted as touch/go, new troubleshooting tools, ac_class_tests.py
-Fixed go around counted as touch & go thanks to new troubleshooting tool I created, which makes it easy to evaluate what is possibly vetoing or over-powering certain neurons during events that should be counted, but aren't. You can also use it on miscounted events. Ultimatelt, the issue came down to vetos, logic errors, and minor syntax. Created ac_class_tests.py, an exercise of my OpenCV knowledge. Came back with some files on stats on blobs which could be used for future aircraft classification! Added list of potential to the changelog, planning to start implement next changelog. 
+Latest changes (12/1) - Added aircraft classification decision layers, some inputs
+Coded aircraft classification output layers as single engine piston, multi engine piston, turboprop, jet, helicopter, and unknown/other. Coded select input layers: speed, shrink rate, climb rate, and wingspan. Added aircraft type to csv for video9, video10 and noticed HEAVY skew for single-engine prop, one one multi-engine. Considering other methods for aircraft classification, including possible ADS-B wake-up or on-chip learning in early stages. No steps made yet.
 
 ## License
 [PolyForm Noncommercial 1.0.0](LICENSE): free for personal, educational, and research use. Commercial use requires permission. Contact: aymanaghel@gmail.com

@@ -201,3 +201,18 @@ Notes: Courtesy ac_class_tests.py, aircraft classification input layers likely g
             - Hover: dy w/o dx           
 
 Future changes: Above changes with aircraft classification, more footage at local airfield (DKX), and read up on OpenCV to figure out how to do the ones with stars (*). Use ac_class_tests for stats when working on aircraft classification, keeping in mind all footage from same location (EXCEPT video1, video2 zoomed in while others zoomed out)
+
+### Some aircraft classification decision layers, and certainty for events - 12/1/2026
+Chose to code the aircraft classification decision layers: single engine piston, multi engine piston, turboprop, jet, helicopter, and unknown/other. I chose to make an unknown/other category to prevent the model from forcing a certain type, like in the rare event a glider was on-screen. Although, 'unknown' may be removed. Matched with select input layers: speed, shrink rate, climb rate, and wingspan. Connected to the encoder, created some fixed synapse logic, and now there is a rough draft in ac_superneuromat. Thresholds still need to be adjusted, along with leaks and refractories. Additionally, data is skewed heavy for single engine piston as seen in video 9 and video 10 csvs, with just one multi-engine piston in all. This means that the model may lean that way and fit the the far zone, as the singular multi-engine is in the far zone. This opens up to the idea of potential online footage of other aircraft, which was previously eliminated for event classification. More tests to come, but if we used online, video inputs would need to rely heavily on ratio rather than fixed parameters like current fixed blob sizes. Furthermore, added column to video9, video10 for aircraft type. Also added certainty to event classification, although results are suspicious and misleading; likely going to remove. 
+
+Notes: HEAVY skew for single engine pistons. Use online or other.. also consider for airports to use ADS-B for on-chip learning leverage? Learn in first week or so, or maybe if far-zones too far in general use ADS-B wake up?
+       Input layers not coded:        
+            - Wake         
+            - Audio          
+            - Wing pos.        
+            - Engines        
+            - Tail          
+            - Off path        
+            - Hover        
+
+Future changes: Add above input layers, either fix or remove the certainty system. Film more events and evaluate the event classification's accuracy, push event changes to ac_train, live, init.
