@@ -122,6 +122,7 @@ ascent_far_layer = thermometer(min_far_delta * far_dy_scale)
 
 thermometers = {"descent_near": descent_near_layer, "ascent_near": ascent_near_layer,
                 "descent_far": descent_far_layer, "ascent_far": ascent_far_layer}
+
 veto = {"descent_near": gate(max_near_delta_away - EPS),
         "ascent_near": gate(max_near_delta_torwards - EPS),
         "descent_far": gate(max_far_delta * far_dy_scale - EPS),
@@ -258,12 +259,12 @@ for r in (returned_near, returned_far):
 returned_layer = [gate(0.5)]                                                # on while a vanished plane is back (came back after the dead zone)
 connect([returned_near, returned_far], returned_layer[0])
 
-learning_inputs = descent_near_layer + ascent_near_layer +\
+event_learning_inputs = descent_near_layer + ascent_near_layer +\
          descent_far_layer + ascent_far_layer
 
 sizing_inputs = grow_layer + shrink_layer
 
-memory_inputs = recent_descent_layer + vanished_layer + returned_layer + plane_gone_layer + near_gone_layer + far_gone_layer + blob_detected_layer
+event_memory_inputs = recent_descent_layer + vanished_layer + returned_layer + plane_gone_layer + near_gone_layer + far_gone_layer + blob_detected_layer
 
 # 10 neurons each - output layers
 landing_layer = [snn.create_neuron(threshold=1.0, leak=0.1, refractory_period=10) for i in range(10)]
@@ -280,7 +281,7 @@ event_outputs = landing_layer + takeoff_layer + touch_go_layer # + aircraft_dete
 sizing_outputs = traffic_away_layer + traffic_torwards_layer
 
 # Decision layers
-# Event decisions: accumulator sums evidence over seconds -> decision fire once -> gate (which locks until the plane leaves)
+# event:
 landing_accumulator = [snn.create_neuron(threshold=5, leak=0.05, reset_state=0)]
 takeoff_accumulator = [snn.create_neuron(threshold=8, leak=0.025, reset_state=0)]
 touch_go_accumulator = [snn.create_neuron(threshold=10, leak=0.05, reset_state=0)]
@@ -298,7 +299,7 @@ traffic_torwards_decision = [snn.create_neuron(threshold=1)]
 
 aircraft_detected_decision = [snn.create_neuron(threshold=1)]
 
-decision_neurons = landing_decision + takeoff_decision + touch_go_decision + traffic_away_decision + traffic_torwards_decision
+decision_event_neurons = landing_decision + takeoff_decision + touch_go_decision + traffic_away_decision + traffic_torwards_decision
 
 # each gate unlocks when both boxes have been empty 15 s (traffic can go either direction, so no box owns an event)
 event_decisions = [(landing_layer, landing_accumulator, landing_decision, landing_gate, plane_gone_layer),
@@ -324,7 +325,7 @@ for layer, decision in output_decisions:
         for post in decision:
             snn.create_synapse(pre, post, weight=1.0, stdp_enabled=False)
 
-for pre in learning_inputs:
+for pre in event_learning_inputs:
     for post in landing_layer + takeoff_layer:          # touch/go is decided by returned; learned direction weights only added noise
         snn.create_synapse(pre, post, weight=rng.uniform(0.0035, 0.0084), stdp_enabled=True)
 
@@ -355,11 +356,11 @@ for pre in returned_layer:
     snn.create_synapse(pre, takeoff_feat, weight=-2.0, stdp_enabled=False)
     snn.create_synapse(pre, touch_go_feat, weight=1.1, stdp_enabled=False)    # back after vanishing = touch/go evidence on its own
 
-# near climb (torwards takeoff): short climbs through the near box get their own accumulator, so far climb-outs keep threshold 8
-near_climb_frames = 30      # frames of near ascent (not returned) to call a takeoff; tune on reversed video 9
-near_takeoff_feat = snn.create_neuron(threshold=1.5)                      # ascent AND big (was 0.5: ascent alone)
-near_big = gate(299.5)                                                      # near blob >= 300 px (was: a bird at 120-260 px climbed into a takeoff, video 10)
-snn.create_synapse(near_big, near_takeoff_feat, weight=1.0, delay=5)       # same delay as the ascent
+# near climb:
+near_climb_frames = 30
+near_takeoff_feat = snn.create_neuron(threshold=1.5)
+near_big = gate(299.5)
+snn.create_synapse(near_big, near_takeoff_feat, weight=1.0, delay=5)
 snn.create_synapse(near_back, near_takeoff_feat, weight=-2.0)
 snn.create_synapse(near_back, takeoff_feat, weight=-2.0)
 snn.create_synapse(far_back, takeoff_feat, weight=-2.0)       # far mirror (was: video 8 touch/go climbed into a takeoff before far_rising caught up)
@@ -444,24 +445,24 @@ snn.create_synapse(same_plane, near_takeoff_feat, -13.0)
 
 def track(mask, zone, min_area, max_area):     # zone = (box, keep) from the zone tiles; keep zeroes pixels outside the tiles
     if zone is None:                              # empty zone = nothing to see
-        return None, None, None
+        return None, None, None, None
     (x, y, w, h), keep = zone
     crop = mask[y:y+h, x:x+w]
     if keep is not None:
         crop = crop * keep
     num_labels, _, stats, _ = cv2.connectedComponentsWithStats(crop)
     if num_labels <= 1:
-        return None, None, None
+        return None, None, None, None
     best_i = np.argmax(stats[1:, cv2.CC_STAT_AREA]) + 1
     area = stats[best_i, cv2.CC_STAT_AREA]
     if not (min_area <= area <= max_area):
-        return None, None, None
+        return None, None, None, None
     top = stats[best_i, cv2.CC_STAT_TOP]
     height = stats[best_i, cv2.CC_STAT_HEIGHT]
     left = stats[best_i, cv2.CC_STAT_LEFT]
     width = stats[best_i, cv2.CC_STAT_WIDTH]
 
-    return y + top + height / 2, area, x + left + width / 2
+    return y + top + height / 2, area, x + left + width / 2, width
 
 # TILE NEURONS + 'BLIND":
 TILE_COLS, TILE_ROWS = 16, 9      # 120 px tiles at 1080p, also the grid for dynamic zones SOON
@@ -697,6 +698,154 @@ def get_slope(y_old, y_new):
     delta_y = y_old - y_new
     return delta_y
 
+# AIRCRAFT CLASSIFICATION INPUTS
+speed_rows = range(TILE_ROWS)
+speed_cell_frames = 5             # frames per timer cell; speed_layer[k] = row took k cells (low k = fast vice versa)
+row_debounce = 3                  # frames the blob has to hold a row (centroid flickers on row lines)
+row_on = {r: gate(0.5) for r in speed_rows}                                 # near blob centroid is in row r (encoder: which row this frame)
+row_hold = {r: counter(row_debounce) for r in speed_rows}
+row_in = {r: latch() for r in speed_rows}                                   # debounced row, one-hot
+for r in speed_rows:
+    snn.create_synapse(blind, row_on[r], INH)
+    snn.create_synapse(row_on[r], row_hold[r], 1.0)
+    snn.create_synapse(near_missing_count, row_in[r], -10.0)               # near empty 2 s = forget
+    for r2 in speed_rows:
+        snn.create_synapse(row_hold[r], row_in[r2], 1.0 if r2 == r else -10.0)
+row_step = {}                                                               
+for r in speed_rows:
+    row_step[r] = gate(1.5)
+    snn.create_synapse(edge(row_in[r]), row_step[r], 1.0)
+    for r2 in (r - 1, r + 1):
+        if r2 in row_in:
+            snn.create_synapse(row_in[r2], row_step[r], 1.0, delay=3)       # old row's last spike lands with the edge
+any_step = gate(0.5)
+connect(row_step.values(), any_step)
+speed_cells = [latch() for i in range(25)]                                  # timer, same hand-off as vanished_layer
+for k, cell in enumerate(speed_cells):
+    tick = counter(speed_cell_frames - 1)                                   # counter(n) holds a cell n + 1 frames
+    snn.create_synapse(cell, tick, 1.0)
+    snn.create_synapse(tick, cell, -10.0)
+    if k + 1 < len(speed_cells):
+        snn.create_synapse(tick, speed_cells[k + 1], 1.0)
+snn.create_synapse(any_step, speed_cells[0], 1.0)
+for cell in speed_cells[1:]:
+    snn.create_synapse(any_step, cell, -10.0)                               # every row restarts the timer
+speed_layer = [gate(1.5) for i in range(25)]                                # step AND cell k = the row before took k cells
+for k in range(25):
+    connect([any_step, speed_cells[k]], speed_layer[k])
+
+# wingspan: near blob width when it steps into a fixed row
+wingspan_row = 4
+wingspan_scale = 1 / 25           # value = width / 25 (step 0.5 = 12.5 px)
+width_layer = thermometer(0.5)                                              # near width
+wingspan_layer = [gate(1.5) for i in range(25)]
+for k in range(25):
+    connect([row_step[wingspan_row], width_layer[k]], wingspan_layer[k])
+
+# Shrink rate
+shrink_window = 10                # frames
+shrink_jump = 6                   # pix
+shrink_step = 0.125
+shrink_in = thermometer(0.5)                                                # width lost
+grow_in = thermometer(0.5)                                                  # width gained 1 frame (same above)
+shrink_veto = gate(shrink_jump - EPS)
+shrink_rate_layer = []
+for k in range(25):
+    leak = (k + 1) * shrink_step * 2                                        # 2 spikes per pix
+    lvl = snn.create_neuron(threshold=leak * shrink_window, leak=leak)
+    for n in shrink_in:
+        snn.create_synapse(n, lvl, 1.0)
+    for n in grow_in:
+        snn.create_synapse(n, lvl, -1.0)
+    shrink_rate_layer.append(lvl)
+
+# climb rate: same leak trick on the far dy thermometers, their veto already drops blob swaps (was: python 1 s window)
+climb_window = round(FPS)         # 1 s
+climb_step = 2.0                  # pix/s between row
+climb_rate_layer = []
+for k in range(25):
+    leak = (k + 1) * climb_step * 2 * far_dy_scale / FPS
+    lvl = snn.create_neuron(threshold=leak * climb_window, leak=leak)
+    for n in ascent_far_layer:
+        snn.create_synapse(n, lvl, 1.0)
+    for n in descent_far_layer:
+        snn.create_synapse(n, lvl, -1.0)
+    climb_rate_layer.append(lvl)
+
+class_inputs = {"speed": speed_layer, "shrink_rate": shrink_rate_layer, "climb_rate": climb_rate_layer, "wingspan": wingspan_layer}
+for n in width_layer + shrink_in + grow_in:                                 # same vetos as the dy thermometers (gates only, INH on a leaky neuron never wears off)
+    snn.create_synapse(plane_absent, n, weight=INH)
+    snn.create_synapse(blind, n, weight=INH)
+for n in shrink_in + grow_in:
+    snn.create_synapse(shrink_veto, n, weight=INH)
+
+aircraft_learning_inputs = speed_layer + shrink_rate_layer + climb_rate_layer + wingspan_layer      # what the class outputs learn from (STDP)
+
+aircraft_raw_inputs = width_layer + shrink_in + grow_in                                             # encoder-fed thermometers, feed the layers above
+
+aircraft_memory_inputs = speed_cells + list(row_in.values())                                        # speed timer + debounced row
+
+# aircraft classification decisions/accumulators:
+# likely change THRESH, LEAK
+single_piston_layer = [snn.create_neuron(threshold=1.0, leak=0.1) for i in range(10)]
+multi_piston_layer = [snn.create_neuron(threshold=1.0, leak=0.1) for i in range(10)]
+turboprop_layer = [snn.create_neuron(threshold=1.0, leak=0.1) for i in range(10)]
+jet_layer = [snn.create_neuron(threshold=1.0, leak=0.1) for i in range(10)]
+helicopter_layer = [snn.create_neuron(threshold=1.0, leak=0.1) for i in range(10)]
+unknown_layer = [snn.create_neuron(threshold=1.0, leak=0.1) for i in range(10)]
+
+single_piston_accumulator = [snn.create_neuron(threshold=5, leak=0.02, reset_state=0)]        # single-engine piston
+multi_piston_accumulator = [snn.create_neuron(threshold=5, leak=0.02, reset_state=0)]        # multi-engine piston
+turboprop_accumulator = [snn.create_neuron(threshold=5, leak=0.02, reset_state=0)]
+jet_accumulator = [snn.create_neuron(threshold=5, leak=0.02, reset_state=0)]
+helicopter_accumulator = [snn.create_neuron(threshold=5, leak=0.02, reset_state=0)]
+unknown_accumulator = [snn.create_neuron(threshold=5, leak=0.02, reset_state=0)]        # ex. glider, even balloon like blimb. Extra
+
+single_piston_decision = [snn.create_neuron(threshold=0.5, refractory_period=2)]
+multi_piston_decision = [snn.create_neuron(threshold=0.5, refractory_period=2)]
+turboprop_decision = [snn.create_neuron(threshold=0.5, refractory_period=2)]
+jet_decision = [snn.create_neuron(threshold=0.5, refractory_period=2)]
+helicopter_decision = [snn.create_neuron(threshold=0.5, refractory_period=2)]
+unknown_decision = [snn.create_neuron(threshold=0.5, refractory_period=2)]
+
+single_piston_gate = [snn.create_neuron(threshold=0.5)]
+multi_piston_gate = [snn.create_neuron(threshold=0.5)]
+turboprop_gate = [snn.create_neuron(threshold=0.5)]
+jet_gate = [snn.create_neuron(threshold=0.5)]
+helicopter_gate = [snn.create_neuron(threshold=0.5)]
+unknown_gate = [snn.create_neuron(threshold=0.5)]
+
+aircraft_decisions = [(single_piston_layer, single_piston_accumulator, single_piston_decision, single_piston_gate, plane_gone_layer),
+                      (multi_piston_layer, multi_piston_accumulator, multi_piston_decision, multi_piston_gate, plane_gone_layer),
+                      (turboprop_layer, turboprop_accumulator, turboprop_decision, turboprop_gate, plane_gone_layer),
+                      (jet_layer, jet_accumulator, jet_decision, jet_gate, plane_gone_layer),
+                      (helicopter_layer, helicopter_accumulator, helicopter_decision, helicopter_gate, plane_gone_layer),
+                      (unknown_layer, unknown_accumulator, unknown_decision, unknown_gate, plane_gone_layer)]
+
+for layer, acc, decision, lock, gone in aircraft_decisions:                     # copied over from event                
+    for pre in layer:
+        snn.create_synapse(pre, acc[0], weight=0.1, stdp_enabled=False)
+    snn.create_synapse(acc[0], decision[0], weight=1.0, stdp_enabled=False)
+    snn.create_synapse(decision[0], lock[0], weight=1.0, stdp_enabled=False)
+    snn.create_synapse(lock[0], lock[0], weight=1.0, stdp_enabled=False)
+    snn.create_synapse(lock[0], decision[0], weight=-2.0, stdp_enabled=False)
+    snn.create_synapse(gone[0], lock[0], weight=-5.0, stdp_enabled=False)
+    snn.create_synapse(gone[0], acc[0], weight=-0.5 * acc[0].threshold, stdp_enabled=False)
+
+# aircraft type outputs: learn from the class inputs with STDP, same as landing / takeoff (CSV aircraft column = teacher)
+aircraft_names = ["single_piston", "multi_piston", "turboprop", "jet", "helicopter", "unknown"]          # same order as aircraft_decisions
+aircraft_outputs = {name: layer for name, (layer, acc, decision, lock, gone) in zip(aircraft_names, aircraft_decisions)}
+aircraft_type_decisions = {name: decision for name, (layer, acc, decision, lock, gone) in zip(aircraft_names, aircraft_decisions)}
+aircraft_gain = 500              # learned weight per event x this = test weight (see testing)
+aircraft_synapses = {}            # type -> [(synapse, starting weight)]
+for name, layer in aircraft_outputs.items():
+    aircraft_synapses[name] = []
+    for pre in aircraft_learning_inputs:
+        for post in layer:
+            w0 = rng.uniform(0.0035, 0.0084)
+            aircraft_synapses[name].append((snn.create_synapse(pre, post, weight=w0, stdp_enabled=True), w0))
+
+
 total_neurons = len(snn.neuron_thresholds)
 total_synapses = len(snn.synapses)
 print()
@@ -716,13 +865,14 @@ Aneg = [-0.0002, -0.0001, -0.00005]                 # loosening synapses; not us
 snn.stdp_setup(Apos, Aneg, positive_update=True, negative_update=False)              # Sets up stdp based on values above
 
 teacher_count = {"takeoff": 0, "landing": 0, "touch/go": 0}
+aircraft_count = {name: 0 for name in aircraft_names}                   # labeled events per type
 with open(video9_labels) as f:
     next(f)
     for row in f:                                    # Teacher Spike:
         row = row.strip()
         if not row:
             continue
-        start, end, area, movement, direction = [x.strip() for x in row.split(',')]
+        start, end, area, movement, direction, aircraft = [x.strip() for x in row.split(',')]
         start, end = int(start), int(end)
         for f_idx in range(start, end, 11):
             teacher_count[movement] += 1
@@ -730,6 +880,10 @@ with open(video9_labels) as f:
                 snn.add_spike((f_idx + 1), n, 9)
             for n in defined_directions[direction]:
                 snn.add_spike((f_idx + 1), n, 9)
+        aircraft_count[aircraft] += 1
+        for f_idx in range(start, end):                                          # aircraft type teacher: every frame, the class inputs only fire a few times a pass
+            for n in aircraft_outputs[aircraft]:
+                snn.add_spike((f_idx + 1), n, 9, exist="dontadd")                  # events can overlap
 
 def run_reverse(video, chunk=100):
     cap = cv2.VideoCapture(video)
@@ -779,6 +933,7 @@ def run_model(video, reverse_video):
     raw_x_old = None
     old_near_area = None
     old_far_area = None
+    near_w_old = None                                                      # classification inputs (width change)
     frame_idx = 0
 
     pos = [0]                                                              # frames already simulated; add_spike times are relative to it
@@ -808,9 +963,9 @@ def run_model(video, reverse_video):
                 near_tiles, far_tiles, noisy_tiles = zone_tiles(snn.spike_train[-1])
             near_see, far_see, raw_see = tracked(near_tiles, far_tiles, noisy_tiles)
             near_zone, far_zone, raw_zone = zone_box(near_see, mask.shape), zone_box(far_see, mask.shape), zone_box(raw_see, mask.shape)
-        near_y, near_area, near_x = track(mask, near_zone, min_near_area, max_near_area)   # far zone already left out (was: near_mask)
-        far_y, far_area, far_x = track(mask, far_zone, min_far_area, max_far_area)
-        raw_y, raw_area, raw_x = track(mask, raw_zone, min_far_area, max_near_area)       # raw: no size split, only for learning zones
+        near_y, near_area, near_x, near_w = track(mask, near_zone, min_near_area, max_near_area)   # far zone already left out (was: near_mask)
+        far_y, far_area, far_x, _ = track(mask, far_zone, min_far_area, max_far_area)
+        raw_y, raw_area, raw_x, _ = track(mask, raw_zone, min_far_area, max_near_area)       # raw: no size split, only for learning zones
 
         # tiles: raw foreground fraction per tile, blind is decided in neurons
         fg = mask > 0
@@ -904,6 +1059,24 @@ def run_model(video, reverse_video):
                 value = 1 + (-diff_far_area - far_diff_min) * far_slope
                 for n in shrink_layer:
                     spike(frame_idx, n, value, exist='add')
+
+        # aircraft classification inputs: python only sends width + width change, timing / averaging is in neurons
+        if near_y is not None:
+            spike(frame_idx, row_on[int(near_y // th)], 1.0)
+            for n in width_layer:
+                spike(frame_idx, n, near_w * wingspan_scale)
+            if near_w_old is not None:
+                value = float(near_w_old - near_w)                              # px lost this frame (POS shrink, NEG grow)
+                spike(frame_idx, shrink_veto, abs(value))
+                if value > 0.5:                                                 # under threshold can't fire it, skip to save memory
+                    for n in shrink_in:
+                        spike(frame_idx + 1, n, value)                          # +1 frame so it lands with its veto
+                elif value < -0.5:
+                    for n in grow_in:
+                        spike(frame_idx + 1, n, -value)
+            near_w_old = near_w
+        else:
+            near_w_old = None
 
         if near_y is None:
             old_near_area = None
@@ -1024,7 +1197,7 @@ if troubleshoot == True:
         next(f)
         for row in f:
             if row.strip():
-                s, e, area, movement, direction = [x.strip() for x in row.split(',')]
+                s, e, area, movement, direction, aircraft = [x.strip() for x in row.split(',')]
                 labels.append((int(s), int(e), movement))
     for fr in np.where(snn.ispikes[:, teach_any.idx])[0]:
         inside = [f"{m} {s}-{e}" for s, e, m in labels if s <= fr <= e + frames(3)]
@@ -1068,6 +1241,12 @@ if troubleshoot == True:
 
 for syn in feature_synapses:            # feature neurons ON for test below 
     syn.weight = feature_weight
+
+# aircraft type: keep only what training added, per labeled event
+for name, syns in aircraft_synapses.items():
+    for syn, w0 in syns:
+        syn.weight = max(syn.weight - w0, 0.0) * aircraft_gain / max(aircraft_count[name], 1)
+    print(f"{name}: {aircraft_count[name]} events")
 
 print()
 ### VIDEO TESTING
@@ -1134,6 +1313,7 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
     print()
     print("Landings:", landings, " Takeoffs:", takeoffs, " Touch-and-goes:", touch_gos)
     print("Operations:", landings + takeoffs + 2 * touch_gos) # In FAA reporting, touch/go count as 2 movements
+    print("Aircraft types:", {name: int(rows[:, d[0].idx].sum()) for name, d in aircraft_type_decisions.items() if rows[:, d[0].idx].sum()})
 
     if diagnostic_enabled == True:
         print_zones(snn.spike_train[-1])
@@ -1167,6 +1347,7 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
         labels = ["takeoff", "landing", "touch/go"]
         flip = {"landing": "takeoff", "takeoff": "landing", "touch/go": "touch/go"}   # reversed footage
         results = {lab: {layer: [] for layer in measure} for lab in labels}
+        type_results = []                                                       # (movement, start, end, labeled type, decided type)
 
         lag = {"takeoff": 5 * 30, "landing": 45 * 30, "touch/go": 5 * 30}
         lead = {"takeoff": 10 * 30, "landing": 0, "touch/go": 0}
@@ -1183,7 +1364,7 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
                     row = row.strip()
                     if not row:
                         continue
-                    start, end, area, movement, direction = [x.strip() for x in row.split(',')]
+                    start, end, area, movement, direction, aircraft = [x.strip() for x in row.split(',')]
                     start, end = int(start), int(end)
                     if reversed:                                     # labels are forward frames: mirror them and swap landing/takeoff
                         movement = flip[movement]
@@ -1193,6 +1374,10 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
                     for layer, ids in measure.items():
                         avg_frame = window[:, ids].sum()
                         results[movement][layer].append(avg_frame)
+                    first = {name: np.where(window[:, d[0].idx])[0] for name, d in aircraft_type_decisions.items()}
+                    first = {name: f[0] for name, f in first.items() if len(f)}
+                    decided = "/".join(n for n in first if first[n] == min(first.values())) or "none"   # first type decided in the event's window (a tie lists both)
+                    type_results.append((movement, start, end, aircraft, decided))
                     if window[:, measure[movement]].sum() == 0:                 # labeled event with no decision: what each circuit did in its window
                         a, b = max(0, start - lead[movement]), end + lag[movement]
                         print(f"\n  MISSED {movement} {start}-{end} (window {a}-{b})")
@@ -1208,6 +1393,13 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
                         continue
                     v = np.array(vals)
                     print(f"  {layer:9} min {v.min()}  median {np.median(v)}  max {v.max()}  mean {v.mean():.2f}")
+
+            if type_results:
+                print("\nAIRCRAFT TYPE events:")
+                for movement, start, end, aircraft, decided in type_results:
+                    print(f"  {movement:8} {start}-{end}  labeled {aircraft:13}  decided {decided:13}  {'OK' if decided == aircraft else 'X'}")
+                right = sum(decided == aircraft for movement, start, end, aircraft, decided in type_results)
+                print(f"  type accuracy {right}/{len(type_results)} = {right / len(type_results):.2f}")
     print()
 
 print(f"VIDEO10 test (reversed) . . . {get_time()}:")
