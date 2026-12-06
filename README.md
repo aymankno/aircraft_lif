@@ -13,8 +13,8 @@ Neuromorphic-inspired network to count and classify takeoffs, landings, and touc
 
 Note: Elite energy effiency is not yet tested; currently simulated completely with SuperNeuroMAT.        
 
-Latest changes (12/1) - Added aircraft classification decision layers, some inputs
-Coded aircraft classification output layers as single engine piston, multi engine piston, turboprop, jet, helicopter, and unknown/other. Coded select input layers: speed, shrink rate, climb rate, and wingspan. Added aircraft type to csv for video9, video10 and noticed HEAVY skew for single-engine prop, one one multi-engine. Considering other methods for aircraft classification, including possible ADS-B wake-up or on-chip learning in early stages. No steps made yet.
+Latest changes (12/5) - Added engine & wing pos. as inputs for aircraft classification
+Added engine based on nacelle, wing position as basic offset. Opted to make engine not tied with hard coded logic (engine checks if engines on wings, which means multi-engine), instead STDP, possibly going to make that manual if accuracy not up to par. Wing position was basic offset with OpenCV and I chose to make both inputs based on the numerical offset & on hi vs lo wing (piper v cessna in general), likely not going to inflate it's weight thanks to STDP. Eliminated confidence scores.
 
 ## License
 [PolyForm Noncommercial 1.0.0](LICENSE): free for personal, educational, and research use. Commercial use requires permission. Contact: aymanaghel@gmail.com
