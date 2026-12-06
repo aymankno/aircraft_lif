@@ -216,3 +216,14 @@ Notes: HEAVY skew for single engine pistons. Use online or other.. also consider
             - Hover        
 
 Future changes: Add above input layers, either fix or remove the certainty system. Film more events and evaluate the event classification's accuracy, push event changes to ac_train, live, init.
+
+### 12/5/2026
+
+Notes:
+       Input layers not coded:        
+            - Wake         
+            - Audio          
+            - Engines        *
+            - Tail          
+            - Off path        
+            - Hover        

@@ -445,34 +445,45 @@ snn.create_synapse(same_plane, near_takeoff_feat, -13.0)
 
 def track(mask, zone, min_area, max_area):     # zone = (box, keep) from the zone tiles; keep zeroes pixels outside the tiles
     if zone is None:                              # empty zone = nothing to see
-        return None, None, None, None
+        return None, None, None, None, None
     (x, y, w, h), keep = zone
     crop = mask[y:y+h, x:x+w]
     if keep is not None:
         crop = crop * keep
     num_labels, _, stats, _ = cv2.connectedComponentsWithStats(crop)
     if num_labels <= 1:
-        return None, None, None, None
+        return None, None, None, None, None
     best_i = np.argmax(stats[1:, cv2.CC_STAT_AREA]) + 1
     area = stats[best_i, cv2.CC_STAT_AREA]
     if not (min_area <= area <= max_area):
-        return None, None, None, None
+        return None, None, None, None, None
     top = stats[best_i, cv2.CC_STAT_TOP]
     height = stats[best_i, cv2.CC_STAT_HEIGHT]
     left = stats[best_i, cv2.CC_STAT_LEFT]
     width = stats[best_i, cv2.CC_STAT_WIDTH]
 
-    return y + top + height / 2, area, x + left + width / 2, width
+    return y + top + height / 2, area, x + left + width / 2, width, height
+
+def wing_offset(mask, cx, cy, w, h):          # widest row (wing) vs fuselage middle / height, < 0 = wing above body (same as ac_class_tests)
+    x0, y0 = int(round(cx - w / 2)), int(round(cy - h / 2))
+    fg = mask[y0:y0 + h, x0:x0 + w] > 0
+    if fg.size == 0 or not fg.any():
+        return None
+    xs = (np.arange(fg.shape[1]) - fg.shape[1] / 2) / fg.shape[1]          # -0.5 to 0.5 across the span
+    body_ys = np.nonzero(fg[:, abs(xs) < 0.08])[0]                         # fuselage = middle 16%
+    if not body_ys.size:
+        return None
+    return (np.argmax(fg.sum(1)) - body_ys.mean()) / max(h, 1)
 
 # TILE NEURONS + 'BLIND":
-TILE_COLS, TILE_ROWS = 16, 9      # 120 px tiles at 1080p, also the grid for dynamic zones SOON
+TILE_COLS, TILE_ROWS = 16, 9      # 120 px tiles at 1080p
 tile_lit_frac = 0.10              # tile is lit when > 10% foreground
 flood_tiles = 60                  # lit tiles to call a flood (normal footage peaks at 52)
 calm_tiles = 4                    # under this many lit = calm
 flood_frames = 3                  # flood frames to turn blind on
-calm_frames = 15                  # calm frames to turn it off, no timeout so it waits out MOG2
+calm_frames = 15                  # calm frames to turn it off, no timeout so waits out MOG2
 
-always_on = latch()                                                         # on from t=0 (run_model)
+always_on = latch()                                                         # on from t=0
 tile_layer = [gate(tile_lit_frac) for i in range(TILE_COLS * TILE_ROWS)]    # 144 neurons, one per tile, OVERFLOW TILES
 flood, busy = gate(flood_tiles - 0.5), gate(calm_tiles - 0.5)
 connect(tile_layer, flood)
@@ -772,21 +783,85 @@ for k in range(25):
         snn.create_synapse(n, lvl, -1.0)
     climb_rate_layer.append(lvl)
 
-class_inputs = {"speed": speed_layer, "shrink_rate": shrink_rate_layer, "climb_rate": climb_rate_layer, "wingspan": wingspan_layer}
-for n in width_layer + shrink_in + grow_in:                                 # same vetos as the dy thermometers (gates only, INH on a leaky neuron never wears off)
+# wing position
+wing_scale = 20
+wing_min_width = 150
+wing_margin = 2
+wing_votes = 15
+wing_high_in = thermometer(0.5)
+wing_low_in = thermometer(0.5)
+too_small = gate(0.5)
+snn.create_synapse(always_on, too_small, 1.0)
+snn.create_synapse(width_layer[int(wing_min_width * wingspan_scale / 0.5) - 1], too_small, -1.0)
+wing_high_acc = snn.create_neuron(threshold=wing_votes, leak=0.05)
+wing_low_acc = snn.create_neuron(threshold=wing_votes, leak=0.05)
+snn.create_synapse(wing_high_in[wing_margin], wing_high_acc, 1.0)
+snn.create_synapse(wing_low_in[wing_margin], wing_high_acc, -1.0)
+snn.create_synapse(wing_low_in[wing_margin], wing_low_acc, 1.0)
+snn.create_synapse(wing_high_in[wing_margin], wing_low_acc, -1.0)
+wing_high, wing_low = latch(), latch()
+set_reset(wing_high, wing_high_acc, wing_low_acc)
+set_reset(wing_low, wing_low_acc, wing_high_acc)
+for l in (wing_high, wing_low):
+    snn.create_synapse(near_gone_layer[0], l, -10.0)
+
+class_inputs = {"speed": speed_layer, "shrink_rate": shrink_rate_layer, "climb_rate": climb_rate_layer, "wingspan": wingspan_layer,
+                "wing_high": [wing_high], "wing_low": [wing_low]}
+for n in width_layer + shrink_in + grow_in:                             # vetos for absent plane                     
     snn.create_synapse(plane_absent, n, weight=INH)
     snn.create_synapse(blind, n, weight=INH)
 for n in shrink_in + grow_in:
     snn.create_synapse(shrink_veto, n, weight=INH)
+for n in wing_high_in + wing_low_in:
+    snn.create_synapse(plane_absent, n, weight=INH)
+    snn.create_synapse(blind, n, weight=INH)
+    snn.create_synapse(too_small, n, weight=INH)
 
-aircraft_learning_inputs = speed_layer + shrink_rate_layer + climb_rate_layer + wingspan_layer      # what the class outputs learn from (STDP)
+# engines (on wings):
+def nacelle(mask, cx, cy, w, h):              # wing thickness where pods sit / thickness at the tips, per wing; ~1 = flat (single), >1 = pods
+    x0, y0 = int(round(cx - w / 2)), int(round(cy - h / 2))
+    fg = mask[y0:y0 + h, x0:x0 + w] > 0       # the plane's pixels (same crop as wing_offset)
+    if fg.size == 0 or not fg.any():
+        return None, None
+    col = fg.sum(0)                           # thickness at every x
+    xs = (np.arange(fg.shape[1]) - fg.shape[1] / 2) / fg.shape[1]   # -0.5 left tip .. 0.5 right tip
+    def ratio(side):                          # side = -1 left wing, +1 right wing
+        d = xs * side                         # how far out along that wing (0 center, 0.5 tip)
+        pod, tip = col[(d >= 0.25) & (d < 0.40)], col[(d >= 0.42) & (d < 0.48)]
+        if not pod.size or not tip.size:
+            return None
+        return pod.mean() / max(tip.mean(), 0.5)
+    return ratio(-1), ratio(+1)
 
-aircraft_raw_inputs = width_layer + shrink_in + grow_in                                             # encoder-fed thermometers, feed the layers above
+nacelle_scale = 10           # conversion ---> thermometer units
+nacelle_min_width = 200     # min width of entire plane to count nacelles
+nacelle_margin = 4         # what thermometer read counts as a bump for PODS (> 2.5)
 
-aircraft_memory_inputs = speed_cells + list(row_in.values())                                        # speed timer + debounced row
+nacelle_left_in = thermometer(0.5)
+nacelle_right_in = thermometer(0.5)
+too_small_eng = gate(0.5)
+snn.create_synapse(always_on, too_small_eng, 1.0)       # for future veto; no eng = too small
+snn.create_synapse(width_layer[int(nacelle_min_width * wingspan_scale / 0.5) - 1], too_small_eng, -1.0)     # <--- the future veto
+pods = gate(1.5)        # BOTH left + right saw engine = two eng (multi from decision layer)
+snn.create_synapse(nacelle_left_in[nacelle_margin], pods, 1.0)
+snn.create_synapse(nacelle_right_in[nacelle_margin], pods, 1.0)
+pods_acc = snn.create_neuron(threshold=15.0, leak=0.05)
+snn.create_synapse(pods, pods_acc)
+wing_engines = latch()
+set_reset(wing_engines, pods_acc, near_gone_layer[0])
+for n in nacelle_left_in + nacelle_right_in:
+    snn.create_synapse(plane_absent, n, weight=INH)
+    snn.create_synapse(blind, n, weight=INH)
+    snn.create_synapse(too_small_eng, n, weight=INH)
+
+aircraft_learning_inputs = speed_layer + shrink_rate_layer + climb_rate_layer + wingspan_layer + [wing_high, wing_low] + wing_high_in + wing_low_in  + nacelle_left_in + nacelle_right_in + [wing_engines]    # what the class outputs learn from (STDP)
+
+aircraft_raw_inputs = width_layer + shrink_in + grow_in + wing_high_in + wing_low_in + nacelle_left_in + nacelle_right_in                                            # encoder-fed thermometers, feed the layers above
+
+aircraft_memory_inputs = speed_cells + list(row_in.values()) + [wing_high_acc, wing_low_acc] + [pods_acc]                                        # speed timer + debounced row
 
 # aircraft classification decisions/accumulators:
-# likely change THRESH, LEAK
+# likely gonna need to change THRESH, LEAK
 single_piston_layer = [snn.create_neuron(threshold=1.0, leak=0.1) for i in range(10)]
 multi_piston_layer = [snn.create_neuron(threshold=1.0, leak=0.1) for i in range(10)]
 turboprop_layer = [snn.create_neuron(threshold=1.0, leak=0.1) for i in range(10)]
@@ -911,7 +986,6 @@ def run_forward(video):
 
 encoder_stats = {"peak_lit_tiles": 0}     # print only, never goes back into the SNN
 
-certainty_sec = 30                # run-up looked at before decision
 event_accs = {"landing": [landing_accumulator[0]], "takeoff": [takeoff_accumulator[0], near_climb_accumulator], "touch/go": [touch_go_accumulator[0]]}
 acc_list = [n for accs in event_accs.values() for n in accs]
 acc_idx = [n.idx for n in acc_list]
@@ -973,9 +1047,9 @@ def run_model(video, reverse_video):
                 near_tiles, far_tiles, noisy_tiles = zone_tiles(snn.spike_train[-1])
             near_see, far_see, raw_see = tracked(near_tiles, far_tiles, noisy_tiles)
             near_zone, far_zone, raw_zone = zone_box(near_see, mask.shape), zone_box(far_see, mask.shape), zone_box(raw_see, mask.shape)
-        near_y, near_area, near_x, near_w = track(mask, near_zone, min_near_area, max_near_area)   # far zone already left out (was: near_mask)
-        far_y, far_area, far_x, _ = track(mask, far_zone, min_far_area, max_far_area)
-        raw_y, raw_area, raw_x, _ = track(mask, raw_zone, min_far_area, max_near_area)       # raw: no size split, only for learning zones
+        near_y, near_area, near_x, near_w, near_h = track(mask, near_zone, min_near_area, max_near_area)   # far zone already left out (was: near_mask)
+        far_y, far_area, far_x, _, _ = track(mask, far_zone, min_far_area, max_far_area)
+        raw_y, raw_area, raw_x, _, _ = track(mask, raw_zone, min_far_area, max_near_area)       # raw: no size split, only for learning zones
 
         # tiles: raw foreground fraction per tile, blind is decided in neurons
         fg = mask > 0
@@ -1050,7 +1124,7 @@ def run_model(video, reverse_video):
             if diff_near_area > near_diff_min:
                 value = 1 + (diff_near_area - near_diff_min) * near_slope
                 for n in grow_layer:
-                    spike(frame_idx, n, value, exist="add") # set all to exist = add for further "certainty", expierimental
+                    spike(frame_idx, n, value, exist="add")
             elif diff_near_area < -near_diff_min:
                 value = 1 + (-diff_near_area - near_diff_min) * near_slope
                 for n in shrink_layer:
@@ -1075,6 +1149,19 @@ def run_model(video, reverse_video):
             spike(frame_idx, row_on[int(near_y // th)], 1.0)
             for n in width_layer:
                 spike(frame_idx, n, near_w * wingspan_scale)
+            offset = wing_offset(mask, near_x, near_y, near_w, near_h)
+            if offset is not None and offset < 0:
+                for n in wing_high_in:
+                    spike(frame_idx + 2, n, -offset * wing_scale)               # +2 frames so it lands with the size gate (width_layer -> too_small)
+            elif offset is not None and offset > 0:
+                for n in wing_low_in:
+                    spike(frame_idx + 2, n, offset * wing_scale)
+            left, right = nacelle(mask, near_x, near_y, near_w, near_h)
+            if left is not None and right is not None:
+                for n in nacelle_left_in:
+                    spike(frame_idx + 2, n, (left - 1) * nacelle_scale)
+                for n in nacelle_right_in:
+                    spike(frame_idx + 2, n, (right - 1) * nacelle_scale)
             if near_w_old is not None:
                 value = float(near_w_old - near_w)                              # px lost this frame (POS shrink, NEG grow)
                 spike(frame_idx, shrink_veto, abs(value))
@@ -1284,21 +1371,6 @@ def frame_time(f):
         times.append(f"{secs // 60}:{secs % 60:02d}")      # was: // FPS and % FPS (frame 16049 printed 17.0:26, is 8:55)
     return times
 
-def certainty(rows, t, event):    # each accumulator's peak in the run-up as % of its threshold (100 if it fired), certainty = this event's % - best other event's %
-    a = max(0, t - frames(certainty_sec))
-    trace = np.array(acc_trace[a:t + 2])
-    pct = {}
-    for name, accs in event_accs.items():
-        levels = []
-        for n in accs:
-            if rows[a:t + 1, n.idx].any():
-                levels.append(100.0)
-            else:
-                levels.append(100 * max(trace[:, acc_list.index(n)].max(), 0) / n.threshold)
-        pct[name] = max(levels)
-    best_other = max(p for name, p in pct.items() if name != event)
-    return max(pct[event] - best_other, 0), pct
-
 def test_video(video, video_label, diagnostic_enabled, reversed):
     snn.stdp_setup(Apos, Aneg, positive_update=False, negative_update=False)
     snn.reset()
@@ -1335,10 +1407,6 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
     print("Landing at:", frame_time(landing_frames))
     print("Takeoff at:", frame_time(takeoff_frames))
     print("Touch & go at:", frame_time(touch_go_frames))
-    for label, event, decided in (("Landing", "landing", landing_frames), ("Takeoff", "takeoff", takeoff_frames), ("Touch & go", "touch/go", touch_go_frames)):
-        for t in decided:
-            c, pct = certainty(rows, t, event)
-            print(f"  {label} {frame_time([t])[0]}  certainty {c:.0f}%  (" + ", ".join(f"{name} {p:.0f}%" for name, p in pct.items()) + ")")
     print()
     print("Landings:", landings, " Takeoffs:", takeoffs, " Touch-and-goes:", touch_gos)
     print("Operations:", landings + takeoffs + 2 * touch_gos) # In FAA reporting, touch/go count as 2 movements
@@ -1369,6 +1437,7 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
                 print(f"\n  takeoff {t}: last 30 s")
                 for name, n in watch.items():
                     print(f"    {name:18s} {runs(n.idx, max(0, t - frames(30)), t + 1)}")
+
         miss_watch = {**watch, "near_rising": near_rising, "far_rising": far_rising, "ascent_near": ascent_near_layer[0], "ascent_far": ascent_far_layer[0],
                       "landing_feat": landing_feat, "landing_acc": landing_accumulator[0], "landing_gate": landing_gate[0],
                       "touch_go_feat": touch_go_feat, "touch_go_acc": touch_go_accumulator[0], "touch_go_gate": touch_go_gate[0]}
@@ -1423,18 +1492,18 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
                     v = np.array(vals)
                     print(f"  {layer:9} min {v.min()}  median {np.median(v)}  max {v.max()}  mean {v.mean():.2f}")
 
-            if type_results:
-                print("\nAIRCRAFT TYPE events:")
-                for movement, start, end, aircraft, decided in type_results:
-                    print(f"  {movement:8} {start}-{end}  labeled {aircraft:13}  decided {decided:13}  {'OK' if decided == aircraft else 'X'}")
-                right = sum(decided == aircraft for movement, start, end, aircraft, decided in type_results)
-                print(f"  type accuracy {right}/{len(type_results)} = {right / len(type_results):.2f}")
-    print()
+    print("\nAIRCRAFT TYPE events:")
+    for movement, start, end, aircraft, decided in type_results:
+        if decided == None:
+            decided = 'NONE'
+        print(f"  {movement:8} {start}-{end}  labeled {aircraft:13}  decided {decided:13}  {'OK' if decided == aircraft else 'X'}")
+    right = sum(decided == aircraft for movement, start, end, aircraft, decided in type_results)
+    print(f"  type accuracy {right}/{len(type_results)} = {right / len(type_results):.2f}\n")
 
 print(f"VIDEO10 test (reversed) . . . {get_time()}:")
-test_video(video10, video10_labels, diagnostic_enabled=True, reversed=True)
+test_video(video10, video10_labels, diagnostic_enabled=troubleshoot, reversed=True)
 print(f"VIDEO10 test (fwd) . . . {get_time()}:")
-test_video(video10, video10_labels, diagnostic_enabled=True, reversed=False)
+test_video(video10, video10_labels, diagnostic_enabled=troubleshoot, reversed=False)
 print(f"VIDEO10 finished . . . {get_time()}")
 
 unlabeled_videos = [video1, video2, video3, video4, video5, video6, video7, video8]
