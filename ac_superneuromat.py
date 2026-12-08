@@ -1420,77 +1420,77 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
         print("BLIND frames:", rows[:, blind.idx].sum(), " peak lit tiles:", encoder_stats["peak_lit_tiles"],
             f"(flood at {flood_tiles})")
 
-        # which path fired each takeoff: spike runs of the deciding neurons in the 30 s before it
-        def runs(col, a, b):
-            f = np.where(rows[a:b, col])[0] + a
-            if not len(f): return "-"
-            br = np.where(np.diff(f) > 3)[0]
-            return " ".join(f"{s}-{e}" if e > s else f"{s}" for s, e in zip(np.r_[f[0], f[br + 1]], np.r_[f[br], f[-1]]))[:200]
-        watch = {"vanish_trigger": vanish_trigger, "far_vanish_trigger": far_vanish_trigger, "soon_after_vanish": soon_after_vanish,
-                "near_return": near_return, "far_return": far_return, "came_down": came_down, "climb_didnt_vanish": climb_didnt_vanish,
-                "went_around": went_around, "raw_gone": raw_gone, "window_open": window_open, "near_back": near_back, "far_back": far_back,
-                "near_seen": near_seen, "near_big": near_big, "near_takeoff_feat": near_takeoff_feat, "near_climb_acc": near_climb_accumulator,
-                "takeoff_feat": takeoff_feat, "takeoff_acc": takeoff_accumulator[0], "takeoff_gate": takeoff_gate[0], "plane_gone": plane_gone_layer[0],
-                "near_left_recent": near_left_recent, "same_plane": same_plane}
-        if troubleshoot == True:
-            for t in np.where(rows[:, takeoff_decision[0].idx])[0]:
-                print(f"\n  takeoff {t}: last 30 s")
-                for name, n in watch.items():
-                    print(f"    {name:18s} {runs(n.idx, max(0, t - frames(30)), t + 1)}")
+    # which path fired each takeoff: spike runs of the deciding neurons in the 30 s before it
+    def runs(col, a, b):
+        f = np.where(rows[a:b, col])[0] + a
+        if not len(f): return "-"
+        br = np.where(np.diff(f) > 3)[0]
+        return " ".join(f"{s}-{e}" if e > s else f"{s}" for s, e in zip(np.r_[f[0], f[br + 1]], np.r_[f[br], f[-1]]))[:200]
+    watch = {"vanish_trigger": vanish_trigger, "far_vanish_trigger": far_vanish_trigger, "soon_after_vanish": soon_after_vanish,
+            "near_return": near_return, "far_return": far_return, "came_down": came_down, "climb_didnt_vanish": climb_didnt_vanish,
+            "went_around": went_around, "raw_gone": raw_gone, "window_open": window_open, "near_back": near_back, "far_back": far_back,
+            "near_seen": near_seen, "near_big": near_big, "near_takeoff_feat": near_takeoff_feat, "near_climb_acc": near_climb_accumulator,
+            "takeoff_feat": takeoff_feat, "takeoff_acc": takeoff_accumulator[0], "takeoff_gate": takeoff_gate[0], "plane_gone": plane_gone_layer[0],
+            "near_left_recent": near_left_recent, "same_plane": same_plane}
+    
+    for t in np.where(rows[:, takeoff_decision[0].idx])[0]:
+        print(f"\n  takeoff {t}: last 30 s")
+        for name, n in watch.items():
+                print(f"    {name:18s} {runs(n.idx, max(0, t - frames(30)), t + 1)}")
 
-        miss_watch = {**watch, "near_rising": near_rising, "far_rising": far_rising, "ascent_near": ascent_near_layer[0], "ascent_far": ascent_far_layer[0],
-                      "landing_feat": landing_feat, "landing_acc": landing_accumulator[0], "landing_gate": landing_gate[0],
-                      "touch_go_feat": touch_go_feat, "touch_go_acc": touch_go_accumulator[0], "touch_go_gate": touch_go_gate[0]}
+    miss_watch = {**watch, "near_rising": near_rising, "far_rising": far_rising, "ascent_near": ascent_near_layer[0], "ascent_far": ascent_far_layer[0],
+                    "landing_feat": landing_feat, "landing_acc": landing_accumulator[0], "landing_gate": landing_gate[0],
+                    "touch_go_feat": touch_go_feat, "touch_go_acc": touch_go_accumulator[0], "touch_go_gate": touch_go_gate[0]}
 
-        labels = ["takeoff", "landing", "touch/go"]
-        flip = {"landing": "takeoff", "takeoff": "landing", "touch/go": "touch/go"}   # reversed footage
-        results = {lab: {layer: [] for layer in measure} for lab in labels}
-        type_results = []                                                       # (movement, start, end, labeled type, decided type)
+    labels = ["takeoff", "landing", "touch/go"]
+    flip = {"landing": "takeoff", "takeoff": "landing", "touch/go": "touch/go"}   # reversed footage
+    results = {lab: {layer: [] for layer in measure} for lab in labels}
+    type_results = []                                                       # (movement, start, end, labeled type, decided type)
 
-        lag = {"takeoff": 5 * 30, "landing": 45 * 30, "touch/go": 5 * 30}
-        lead = {"takeoff": 10 * 30, "landing": 0, "touch/go": 0}
-        
-        rev_lag = {"takeoff": 10 * 30, "landing": 55 * 30, "touch/go": 15 * 30}
-        rev_lead = {"takeoff": 10 * 30, "landing": 0, "touch/go": 0}
-        if reversed:
-            lead, lag = rev_lead, rev_lag
+    lag = {"takeoff": 5 * 30, "landing": 45 * 30, "touch/go": 5 * 30}
+    lead = {"takeoff": 10 * 30, "landing": 0, "touch/go": 0}
+    
+    rev_lag = {"takeoff": 10 * 30, "landing": 55 * 30, "touch/go": 15 * 30}
+    rev_lead = {"takeoff": 10 * 30, "landing": 0, "touch/go": 0}
+    if reversed:
+        lead, lag = rev_lead, rev_lag
 
-        if video_label is not None:
-            with open(video_label) as f:
-                next(f)
-                for row in f:
-                    row = row.strip()
-                    if not row:
-                        continue
-                    start, end, area, movement, direction, aircraft = [x.strip() for x in row.split(',')]
-                    start, end = int(start), int(end)
-                    if reversed:                                     # labels are forward frames: mirror them and swap landing/takeoff
-                        movement = flip[movement]
-                        start, end = frame_num - 1 - end, frame_num - 1 - start
-
-                    window = rows[max(0, start - lead[movement]):end + lag[movement]]   # max(0) so an early event can't wrap to the end
-                    for layer, ids in measure.items():
-                        avg_frame = window[:, ids].sum()
-                        results[movement][layer].append(avg_frame)
-                    first = {name: np.where(window[:, d[0].idx])[0] for name, d in aircraft_type_decisions.items()}
-                    first = {name: f[0] for name, f in first.items() if len(f)}
-                    decided = "/".join(n for n in first if first[n] == min(first.values())) or "none"   # first type decided in the event's window (a tie lists both)
-                    type_results.append((movement, start, end, aircraft, decided))
-                    if window[:, measure[movement]].sum() == 0:                 # labeled event with no decision: what each circuit did in its window
-                        a, b = max(0, start - lead[movement]), end + lag[movement]
-                        print(f"\n  MISSED {movement} {start}-{end} (window {a}-{b})")
-                        for name, n in miss_watch.items():
-                            print(f"    {name:18s} {runs(n.idx, a, b)}")
-
-            for lab in labels:
-                if not any(results[lab].values()):          # no labeled events of this type, skip it
+    if video_label is not None:
+        with open(video_label) as f:
+            next(f)
+            for row in f:
+                row = row.strip()
+                if not row:
                     continue
-                print(f"\n{lab.upper()} events:")
-                for layer, vals in results[lab].items():
-                    if not vals:
-                        continue
-                    v = np.array(vals)
-                    print(f"  {layer:9} min {v.min()}  median {np.median(v)}  max {v.max()}  mean {v.mean():.2f}")
+                start, end, area, movement, direction, aircraft = [x.strip() for x in row.split(',')]
+                start, end = int(start), int(end)
+                if reversed:                                     # labels are forward frames: mirror them and swap landing/takeoff
+                    movement = flip[movement]
+                    start, end = frame_num - 1 - end, frame_num - 1 - start
+
+                window = rows[max(0, start - lead[movement]):end + lag[movement]]   # max(0) so an early event can't wrap to the end
+                for layer, ids in measure.items():
+                    avg_frame = window[:, ids].sum()
+                    results[movement][layer].append(avg_frame)
+                first = {name: np.where(window[:, d[0].idx])[0] for name, d in aircraft_type_decisions.items()}
+                first = {name: f[0] for name, f in first.items() if len(f)}
+                decided = "/".join(n for n in first if first[n] == min(first.values())) or "none"   # first type decided in the event's window (a tie lists both)
+                type_results.append((movement, start, end, aircraft, decided))
+                if window[:, measure[movement]].sum() == 0:                 # labeled event with no decision: what each circuit did in its window
+                    a, b = max(0, start - lead[movement]), end + lag[movement]
+                    print(f"\n  MISSED {movement} {start}-{end} (window {a}-{b})")
+                    for name, n in miss_watch.items():
+                        print(f"    {name:18s} {runs(n.idx, a, b)}")
+
+        for lab in labels:
+            if not any(results[lab].values()):          # no labeled events of this type, skip it
+                continue
+            print(f"\n{lab.upper()} events:")
+            for layer, vals in results[lab].items():
+                if not vals:
+                    continue
+                v = np.array(vals)
+                print(f"  {layer:9} min {v.min()}  median {np.median(v)}  max {v.max()}  mean {v.mean():.2f}")
 
     print("\nAIRCRAFT TYPE events:")
     for movement, start, end, aircraft, decided in type_results:
