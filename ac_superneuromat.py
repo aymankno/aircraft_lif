@@ -869,12 +869,12 @@ jet_layer = [snn.create_neuron(threshold=1.0, leak=0.1) for i in range(10)]
 helicopter_layer = [snn.create_neuron(threshold=1.0, leak=0.1) for i in range(10)]
 unknown_layer = [snn.create_neuron(threshold=1.0, leak=0.1) for i in range(10)]
 
-single_piston_accumulator = [snn.create_neuron(threshold=5, leak=0.02, reset_state=0)]        # single-engine piston
-multi_piston_accumulator = [snn.create_neuron(threshold=5, leak=0.02, reset_state=0)]        # multi-engine piston
-turboprop_accumulator = [snn.create_neuron(threshold=5, leak=0.02, reset_state=0)]
-jet_accumulator = [snn.create_neuron(threshold=5, leak=0.02, reset_state=0)]
-helicopter_accumulator = [snn.create_neuron(threshold=5, leak=0.02, reset_state=0)]
-unknown_accumulator = [snn.create_neuron(threshold=5, leak=0.02, reset_state=0)]        # ex. glider, even balloon like blimb. Extra
+single_piston_accumulator = [snn.create_neuron(threshold=5, leak=0, reset_state=0)]        # single-engine piston
+multi_piston_accumulator = [snn.create_neuron(threshold=5, leak=0, reset_state=0)]        # multi-engine piston
+turboprop_accumulator = [snn.create_neuron(threshold=5, leak=0, reset_state=0)]
+jet_accumulator = [snn.create_neuron(threshold=5, leak=0, reset_state=0)]
+helicopter_accumulator = [snn.create_neuron(threshold=5, leak=0, reset_state=0)]
+unknown_accumulator = [snn.create_neuron(threshold=5, leak=0, reset_state=0)]        # ex. glider, even balloon like blimb. Extra
 
 single_piston_decision = [snn.create_neuron(threshold=0.5, refractory_period=2)]
 multi_piston_decision = [snn.create_neuron(threshold=0.5, refractory_period=2)]
@@ -904,8 +904,37 @@ for layer, acc, decision, lock, gone in aircraft_decisions:                     
     snn.create_synapse(decision[0], lock[0], weight=1.0, stdp_enabled=False)
     snn.create_synapse(lock[0], lock[0], weight=1.0, stdp_enabled=False)
     snn.create_synapse(lock[0], decision[0], weight=-2.0, stdp_enabled=False)
-    snn.create_synapse(gone[0], lock[0], weight=-5.0, stdp_enabled=False)
-    snn.create_synapse(gone[0], acc[0], weight=-0.5 * acc[0].threshold, stdp_enabled=False)
+
+# type readout
+type_ramp = 0.125                 # added to every acc per frame
+event_any = gate(0.5)
+connect([landing_decision[0], takeoff_decision[0], touch_go_decision[0]], event_any)
+reading = latch()                                                           # reading the max
+start_read = gate(0.5)                                                      # event AND no type locked
+snn.create_synapse(event_any, start_read, 1.0)
+snn.create_synapse(start_read, reading, 1.0)
+snn.create_synapse(start_read, unknown_accumulator[0], type_ramp / 2)       # head start: no evidence at all = unknown **!! might change to < x
+type_unlock = gate(0.5)                                                     # plane left with nothing pending, or a landing's read is over
+snn.create_synapse(landing_clear, type_unlock, 1.0)
+snn.create_synapse(landing_decision[0], type_unlock, 1.0, delay=50)         # landed = gone, after its read (40 frames max)
+type_identified = gate(0.5)                                                 # done: any type decided, early or at the read
+type_reset = gate(0.5)                                                      # reset when done, or nothing pending
+connect([type_identified, landing_clear], type_reset)
+type_block = gate(0.5)
+snn.create_synapse(type_reset, type_block, 1.0)
+snn.create_synapse(type_reset, reading, -10.0)
+for layer, acc, decision, lock, gone in aircraft_decisions:
+    snn.create_synapse(lock[0], start_read, -1.0)
+    snn.create_synapse(reading, acc[0], type_ramp)
+    snn.create_synapse(decision[0], reading, -10.0)
+    snn.create_synapse(decision[0], type_identified, 1.0)
+    snn.create_synapse(type_unlock, lock[0], -10.0)
+    snn.create_synapse(type_reset, acc[0], 1e3)                             # forced spike = back to exactly 0
+    snn.create_synapse(type_block, decision[0], INH)                        # that spike isn't a type
+    for other_layer, other_acc, other_decision, other_lock, other_gone in aircraft_decisions:
+        if other_lock is not lock:
+            snn.create_synapse(decision[0], other_lock[0], 1.0)              # lock the rest once fired (own lock wired above)
+            snn.create_synapse(decision[0], other_decision[0], -2.0)         # and block them next frame, a lock takes 2
 
 # aircraft type outputs: learn from the class inputs with STDP, same as landing / takeoff (CSV aircraft column = teacher)
 aircraft_names = ["single_piston", "multi_piston", "turboprop", "jet", "helicopter", "unknown"]          # same order as aircraft_decisions
@@ -1420,23 +1449,23 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
         print("BLIND frames:", rows[:, blind.idx].sum(), " peak lit tiles:", encoder_stats["peak_lit_tiles"],
             f"(flood at {flood_tiles})")
 
-    # which path fired each takeoff: spike runs of the deciding neurons in the 30 s before it
-    def runs(col, a, b):
-        f = np.where(rows[a:b, col])[0] + a
-        if not len(f): return "-"
-        br = np.where(np.diff(f) > 3)[0]
-        return " ".join(f"{s}-{e}" if e > s else f"{s}" for s, e in zip(np.r_[f[0], f[br + 1]], np.r_[f[br], f[-1]]))[:200]
-    watch = {"vanish_trigger": vanish_trigger, "far_vanish_trigger": far_vanish_trigger, "soon_after_vanish": soon_after_vanish,
-            "near_return": near_return, "far_return": far_return, "came_down": came_down, "climb_didnt_vanish": climb_didnt_vanish,
-            "went_around": went_around, "raw_gone": raw_gone, "window_open": window_open, "near_back": near_back, "far_back": far_back,
-            "near_seen": near_seen, "near_big": near_big, "near_takeoff_feat": near_takeoff_feat, "near_climb_acc": near_climb_accumulator,
-            "takeoff_feat": takeoff_feat, "takeoff_acc": takeoff_accumulator[0], "takeoff_gate": takeoff_gate[0], "plane_gone": plane_gone_layer[0],
-            "near_left_recent": near_left_recent, "same_plane": same_plane}
-    
-    for t in np.where(rows[:, takeoff_decision[0].idx])[0]:
-        print(f"\n  takeoff {t}: last 30 s")
-        for name, n in watch.items():
-                print(f"    {name:18s} {runs(n.idx, max(0, t - frames(30)), t + 1)}")
+        # which path fired each takeoff: spike runs of the deciding neurons in the 30 s before it
+        def runs(col, a, b):
+            f = np.where(rows[a:b, col])[0] + a
+            if not len(f): return "-"
+            br = np.where(np.diff(f) > 3)[0]
+            return " ".join(f"{s}-{e}" if e > s else f"{s}" for s, e in zip(np.r_[f[0], f[br + 1]], np.r_[f[br], f[-1]]))[:200]
+        watch = {"vanish_trigger": vanish_trigger, "far_vanish_trigger": far_vanish_trigger, "soon_after_vanish": soon_after_vanish,
+                "near_return": near_return, "far_return": far_return, "came_down": came_down, "climb_didnt_vanish": climb_didnt_vanish,
+                "went_around": went_around, "raw_gone": raw_gone, "window_open": window_open, "near_back": near_back, "far_back": far_back,
+                "near_seen": near_seen, "near_big": near_big, "near_takeoff_feat": near_takeoff_feat, "near_climb_acc": near_climb_accumulator,
+                "takeoff_feat": takeoff_feat, "takeoff_acc": takeoff_accumulator[0], "takeoff_gate": takeoff_gate[0], "plane_gone": plane_gone_layer[0],
+                "near_left_recent": near_left_recent, "same_plane": same_plane}
+        
+        for t in np.where(rows[:, takeoff_decision[0].idx])[0]:
+            print(f"\n  takeoff {t}: last 30 s")
+            for name, n in watch.items():
+                    print(f"    {name:18s} {runs(n.idx, max(0, t - frames(30)), t + 1)}")
 
     miss_watch = {**watch, "near_rising": near_rising, "far_rising": far_rising, "ascent_near": ascent_near_layer[0], "ascent_far": ascent_far_layer[0],
                     "landing_feat": landing_feat, "landing_acc": landing_accumulator[0], "landing_gate": landing_gate[0],
@@ -1482,23 +1511,25 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
                     for name, n in miss_watch.items():
                         print(f"    {name:18s} {runs(n.idx, a, b)}")
 
-        for lab in labels:
-            if not any(results[lab].values()):          # no labeled events of this type, skip it
-                continue
-            print(f"\n{lab.upper()} events:")
-            for layer, vals in results[lab].items():
-                if not vals:
+        if troubleshoot == True:
+            for lab in labels:
+                if not any(results[lab].values()):          # no labeled events of this type, skip it
                     continue
-                v = np.array(vals)
-                print(f"  {layer:9} min {v.min()}  median {np.median(v)}  max {v.max()}  mean {v.mean():.2f}")
+                print(f"\n{lab.upper()} events:")
+                for layer, vals in results[lab].items():
+                    if not vals:
+                        continue
+                    v = np.array(vals)
+                    print(f"  {layer:9} min {v.min()}  median {np.median(v)}  max {v.max()}  mean {v.mean():.2f}")
 
-    print("\nAIRCRAFT TYPE events:")
-    for movement, start, end, aircraft, decided in type_results:
-        if decided == None:
-            decided = 'NONE'
-        print(f"  {movement:8} {start}-{end}  labeled {aircraft:13}  decided {decided:13}  {'OK' if decided == aircraft else 'X'}")
-    right = sum(decided == aircraft for movement, start, end, aircraft, decided in type_results)
-    print(f"  type accuracy {right}/{len(type_results)} = {right / len(type_results):.2f}\n")
+    if type_results:
+        print("\nAIRCRAFT TYPE events:")
+        for movement, start, end, aircraft, decided in type_results:
+            if decided == None:
+                decided = 'NONE'
+            print(f"  {movement:8} {start}-{end}  labeled {aircraft:13}  decided {decided:13}  {'OK' if decided == aircraft else 'X'}")
+        right = sum(decided == aircraft for movement, start, end, aircraft, decided in type_results)
+        print(f"  type accuracy {right}/{len(type_results)} = {(right / len(type_results) * 100):.2f}\n")
 
 print(f"VIDEO10 test (reversed) . . . {get_time()}:")
 test_video(video10, video10_labels, diagnostic_enabled=troubleshoot, reversed=True)
