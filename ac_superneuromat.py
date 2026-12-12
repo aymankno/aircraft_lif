@@ -936,6 +936,48 @@ for layer, acc, decision, lock, gone in aircraft_decisions:
             snn.create_synapse(decision[0], other_lock[0], 1.0)              # lock the rest once fired (own lock wired above)
             snn.create_synapse(decision[0], other_decision[0], -2.0)         # and block them next frame, a lock takes 2
 
+# Wing engines: Bands, learned pod, flat, vetoes
+nacelle_left_band = [gate(0.5) for i in range(25)]
+nacelle_right_band = [gate(0.5) for i in range(25)]
+for therm, band in [(nacelle_left_in, nacelle_left_band), (nacelle_right_in, nacelle_right_band)]:
+    for i in range(25):
+        snn.create_synapse(therm[i], band[i], 1.0)
+        if i < 24:
+            snn.create_synapse(therm[i + 1], band[i], -1.0)
+
+pods_out = [snn.create_neuron(threshold=1.0, leak=0.1) for i in range(10)]          # engines on wings
+flat_out = [snn.create_neuron(threshold=1.0, leak=0.1) for i in range(10)]          # no engines on wings; FLAT
+pods_learned_acc = snn.create_neuron(threshold=15.0, leak=0.05)
+flat_learned_acc = snn.create_neuron(threshold=15.0, leak=0.05)
+wing_outputs = {"pods": pods_out, "flat": flat_out}
+wing_learned = {"pods": pods_learned_acc, "flat": flat_learned_acc}
+wing_teacher = {"multi_piston": "pods", "single_piston": "flat", "jet": "flat"}
+wing_synapses = {}
+for name, layer in wing_outputs.items():
+    wing_synapses[name] = []
+    for post in layer:
+        snn.create_synapse(post, wing_learned[name], 0.1)
+        for pre in nacelle_left_band + nacelle_right_band:
+            w0 = rng.uniform(0.0035, 0.0084)
+            wing_synapses[name].append((snn.create_synapse(pre, post, weight=w0, stdp_enabled=True), w0))       # the OUTS learn (STDP synapse) what makes there be pods vs no pods (flat) and feeds the learned ones. 
+
+flat_frame = gate(0.5)
+snn.create_synapse(width_layer[int(nacelle_min_width * wingspan_scale / 0.5) - 1], flat_frame, 1.0, delay=4)
+snn.create_synapse(nacelle_left_in[nacelle_margin], flat_frame, -1.0, delay=2)
+snn.create_synapse(nacelle_right_in[nacelle_margin], flat_frame, -1.0, delay=2)
+flat_acc = snn.create_neuron(threshold=15.0, leak=0.05)
+snn.create_synapse(flat_frame, flat_acc)
+
+pods_seen = latch()
+set_reset(pods_seen, pods_acc, type_reset)
+flat_seen = latch()
+set_reset(flat_seen, flat_acc, type_reset)
+snn.create_synapse(pods_seen, flat_seen, -10.0)
+
+for decision in [single_piston_decision, helicopter_decision, unknown_decision, jet_decision]:
+    snn.create_synapse(pods_seen, decision[0], INH)
+snn.create_synapse(flat_seen, multi_piston_decision[0], INH)
+
 # aircraft type outputs: learn from the class inputs with STDP, same as landing / takeoff (CSV aircraft column = teacher)
 aircraft_names = ["single_piston", "multi_piston", "turboprop", "jet", "helicopter", "unknown"]          # same order as aircraft_decisions
 aircraft_outputs = {name: layer for name, (layer, acc, decision, lock, gone) in zip(aircraft_names, aircraft_decisions)}
@@ -970,6 +1012,7 @@ snn.stdp_setup(Apos, Aneg, positive_update=True, negative_update=False)         
 
 teacher_count = {"takeoff": 0, "landing": 0, "touch/go": 0}
 aircraft_count = {name: 0 for name in aircraft_names}                   # labeled events per type
+wing_count = {"pods": 0, "flat": 0}
 with open(video9_labels) as f:
     next(f)
     for row in f:                                    # Teacher Spike:
@@ -988,6 +1031,11 @@ with open(video9_labels) as f:
         for f_idx in range(start, end):                                          # aircraft type teacher: every frame, the class inputs only fire a few times a pass
             for n in aircraft_outputs[aircraft]:
                 snn.add_spike((f_idx + 1), n, 9, exist="dontadd")                  # events can overlap
+        if aircraft in wing_teacher:
+            wing_count[wing_teacher[aircraft]] += 1
+            for f_idx in range(start, end):
+                for n in wing_outputs[wing_teacher[aircraft]]:
+                    snn.add_spike((f_idx + 1), n, 9, exist="dontadd")
 
 def run_reverse(video, chunk=100):
     cap = cv2.VideoCapture(video)
@@ -1373,6 +1421,10 @@ for name, syns in aircraft_synapses.items():
     for syn, w0 in syns:
         syn.weight = max(syn.weight - w0, 0.0) * aircraft_gain / max(aircraft_count[name], 1)
     print(f"{name}: {aircraft_count[name]} events")
+for name, syns in wing_synapses.items():
+    for syn, w0 in syns:
+        syn.weight = max(syn.weight - w0, 0.0) * aircraft_gain / max(wing_count[name], 1)
+    print(f"{name}: {wing_count[name]} events")
 
 print()
 ### VIDEO TESTING
@@ -1440,7 +1492,24 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
     print("Landings:", landings, " Takeoffs:", takeoffs, " Touch-and-goes:", touch_gos)
     print("Operations:", landings + takeoffs + 2 * touch_gos) # In FAA reporting, touch/go count as 2 movements
     print("Aircraft types:", {name: int(rows[:, d[0].idx].sum()) for name, d in aircraft_type_decisions.items() if rows[:, d[0].idx].sum()})
+    print("Wing engines hand:", {"pods": int(rows[:, pods_acc.idx].sum()), "flat": int(rows[:, flat_acc.idx].sum())},
+          " learned:", {name: int(rows[:, n.idx].sum()) for name, n in wing_learned.items()})
 
+
+        # which path fired each takeoff: spike runs of the deciding neurons in the 30 s before it
+    def runs(col, a, b):
+        f = np.where(rows[a:b, col])[0] + a
+        if not len(f): return "-"
+        br = np.where(np.diff(f) > 3)[0]
+        return " ".join(f"{s}-{e}" if e > s else f"{s}" for s, e in zip(np.r_[f[0], f[br + 1]], np.r_[f[br], f[-1]]))[:200]
+    
+    watch = {"vanish_trigger": vanish_trigger, "far_vanish_trigger": far_vanish_trigger, "soon_after_vanish": soon_after_vanish,
+            "near_return": near_return, "far_return": far_return, "came_down": came_down, "climb_didnt_vanish": climb_didnt_vanish,
+            "went_around": went_around, "raw_gone": raw_gone, "window_open": window_open, "near_back": near_back, "far_back": far_back,
+            "near_seen": near_seen, "near_big": near_big, "near_takeoff_feat": near_takeoff_feat, "near_climb_acc": near_climb_accumulator,
+            "takeoff_feat": takeoff_feat, "takeoff_acc": takeoff_accumulator[0], "takeoff_gate": takeoff_gate[0], "plane_gone": plane_gone_layer[0],
+            "near_left_recent": near_left_recent, "same_plane": same_plane}
+    
     if diagnostic_enabled == True:
         print_zones(snn.spike_train[-1])
         print("frames:", frame_num, " blob_detected:", rows[:, blob_detected_layer[0].idx].sum(),
@@ -1448,19 +1517,6 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
         " descent_far:", rows[:, descent_far_layer[0].idx].sum(), "  ascent_far:", rows[:, ascent_far_layer[0].idx].sum())
         print("BLIND frames:", rows[:, blind.idx].sum(), " peak lit tiles:", encoder_stats["peak_lit_tiles"],
             f"(flood at {flood_tiles})")
-
-        # which path fired each takeoff: spike runs of the deciding neurons in the 30 s before it
-        def runs(col, a, b):
-            f = np.where(rows[a:b, col])[0] + a
-            if not len(f): return "-"
-            br = np.where(np.diff(f) > 3)[0]
-            return " ".join(f"{s}-{e}" if e > s else f"{s}" for s, e in zip(np.r_[f[0], f[br + 1]], np.r_[f[br], f[-1]]))[:200]
-        watch = {"vanish_trigger": vanish_trigger, "far_vanish_trigger": far_vanish_trigger, "soon_after_vanish": soon_after_vanish,
-                "near_return": near_return, "far_return": far_return, "came_down": came_down, "climb_didnt_vanish": climb_didnt_vanish,
-                "went_around": went_around, "raw_gone": raw_gone, "window_open": window_open, "near_back": near_back, "far_back": far_back,
-                "near_seen": near_seen, "near_big": near_big, "near_takeoff_feat": near_takeoff_feat, "near_climb_acc": near_climb_accumulator,
-                "takeoff_feat": takeoff_feat, "takeoff_acc": takeoff_accumulator[0], "takeoff_gate": takeoff_gate[0], "plane_gone": plane_gone_layer[0],
-                "near_left_recent": near_left_recent, "same_plane": same_plane}
         
         for t in np.where(rows[:, takeoff_decision[0].idx])[0]:
             print(f"\n  takeoff {t}: last 30 s")
