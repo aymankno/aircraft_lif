@@ -1,0 +1,4 @@
+start,end,area,movement,direction,aircraft
+1400,2220,far,takeoff,away,single_piston
+2290,2650,near,landing,away,single_piston
+5600,7140,far,takeoff,away,single_piston
