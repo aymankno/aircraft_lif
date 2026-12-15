@@ -13,9 +13,9 @@ Neuromorphic-inspired network to count and classify takeoffs, landings, and touc
 
 Note: Elite energy effiency is not yet tested; currently simulated completely with SuperNeuroMAT.        
 
-Latest changes (12/12) - Aircraft classification improvements:                        
+Latest changes (12/14) - Organized repository, added helicopter inputs:                        
 
-Used existing inputs to improve model, suprisingly good results! Heavy data skew led to methods for fixing, but there are not many. Improvements to logic of model. I encourage results of this changelog to be taken with a grain of salt, as the skew is HEAVY; around 18 single to 2 multi. Added CSV for all videos, added video2 to training b/c has multi-engine aircraft. More details on the CHANGELOG.md
+Inspired by my other project, moon_mesh, to clean up repository and make it more readable for more efficiency. Sorted everything into folders and seperated ac_superneuromat into a trifecta of files: ac_train, ac_init, and ac_test. ac_live is currently NOT working. Added helicopter inputs including off_path, blob is off of path of the dynamic learned zone, and hover, blob is 'hovering' like a helicopter would. Planning for also some type of slope thing, although not sure yet. Inputs are theoretical as no helicopter footage has been filmed; no way to test/train. Planning to add audio in future for aircraft classification + distinct sound of helicopters, as well as camera-wake.
 
 ## License
 [PolyForm Noncommercial 1.0.0](LICENSE): free for personal, educational, and research use. Commercial use requires permission. Contact: aymanaghel@gmail.com

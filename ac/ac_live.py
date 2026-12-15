@@ -7,6 +7,8 @@ import numpy as np
 
 import ac.ac_init as ac_init
 
+### CURRENTLY WILL NOT WORK; YET TO CODE
+
 here = os.path.dirname(os.path.abspath(__file__))
 trained_weights = os.path.join(here, "trained_weights.npy")
 video10 = "../2026_10_08 muted/10muted.mp4"
