@@ -2,19 +2,19 @@ import cv2
 import numpy as np
 import ac_init
 
-video1 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/1muted.mp4'
-video2 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/2muted.mp4'
-video3 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/3muted.mp4'
-video4 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/4muted.mp4'
-video5 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/5muted.mp4'
-video6 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/6muted.mp4'
-video7 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/7muted.mp4'
-video8 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/8muted.mp4'
-video9 = "/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/9muted.mp4"
-video10 = "/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/10muted.mp4"
+video1 = '../2026_10_08 muted/1muted.mp4'
+video2 = '../2026_10_08 muted/2muted.mp4'
+video3 = '../2026_10_08 muted/3muted.mp4'
+video4 = '../2026_10_08 muted/4muted.mp4'
+video5 = '../2026_10_08 muted/5muted.mp4'
+video6 = '../2026_10_08 muted/6muted.mp4'
+video7 = '../2026_10_08 muted/7muted.mp4'
+video8 = '../2026_10_08 muted/8muted.mp4'
+video9 = "../2026_10_08 muted/9muted.mp4"
+video10 = "../2026_10_08 muted/10muted.mp4"
 
-video9_labels = "/Users/aymanaghel/Desktop/LIF/aircraft_lif/video9_labels.csv"
-video10_labels = "/Users/aymanaghel/Desktop/LIF/aircraft_lif/video10_labels.csv"
+video9_labels = "CSVs/video9_labels.csv"
+video10_labels = "CSVs/video10_labels.csv"
 
 net = ac_init.build_network()
 

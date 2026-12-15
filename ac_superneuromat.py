@@ -8,27 +8,27 @@ rng = np.random.default_rng(0)
 
 snn = SNN()
 
-video1 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/1muted.mp4'
-video2 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/2muted.mp4'
-video3 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/3muted.mp4'
-video4 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/4muted.mp4'
-video5 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/5muted.mp4'
-video6 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/6muted.mp4'
-video7 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/7muted.mp4'
-video8 = '/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/8muted.mp4'
-video9 = "/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/9muted.mp4"
-video10 = "/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/10muted.mp4"
+video1 = '../2026_10_08 muted/1muted.mp4'
+video2 = '../2026_10_08 muted/2muted.mp4'
+video3 = '../2026_10_08 muted/3muted.mp4'
+video4 = '../2026_10_08 muted/4muted.mp4'
+video5 = '../2026_10_08 muted/5muted.mp4'
+video6 = '../2026_10_08 muted/6muted.mp4'
+video7 = '../2026_10_08 muted/7muted.mp4'
+video8 = '../2026_10_08 muted/8muted.mp4'
+video9 = "../2026_10_08 muted/9muted.mp4"
+video10 = "../2026_10_08 muted/10muted.mp4"
 
-video9_labels = "/Users/aymanaghel/Desktop/LIF/aircraft_lif/CSVs/video9_labels.csv"
-video10_labels = "/Users/aymanaghel/Desktop/LIF/aircraft_lif/CSVs/video10_labels.csv"
-video1_labels = "/Users/aymanaghel/Desktop/LIF/aircraft_lif/CSVs/video1_labels.csv"
-video2_labels = "/Users/aymanaghel/Desktop/LIF/aircraft_lif/CSVs/video2_labels.csv"
-video3_labels = "/Users/aymanaghel/Desktop/LIF/aircraft_lif/CSVs/video3_labels.csv"
-video4_labels = "/Users/aymanaghel/Desktop/LIF/aircraft_lif/CSVs/video4_labels.csv"
-video5_labels = "/Users/aymanaghel/Desktop/LIF/aircraft_lif/CSVs/video5_labels.csv"
-video6_labels = "/Users/aymanaghel/Desktop/LIF/aircraft_lif/CSVs/video6_labels.csv"
-video7_labels = "/Users/aymanaghel/Desktop/LIF/aircraft_lif/CSVs/video7_labels.csv"
-video8_labels = "/Users/aymanaghel/Desktop/LIF/aircraft_lif/CSVs/video8_labels.csv"
+video9_labels = "CSVs/video9_labels.csv"
+video10_labels = "CSVs/video10_labels.csv"
+video1_labels = "CSVs/video1_labels.csv"
+video2_labels = "CSVs/video2_labels.csv"
+video3_labels = "CSVs/video3_labels.csv"
+video4_labels = "CSVs/video4_labels.csv"
+video5_labels = "CSVs/video5_labels.csv"
+video6_labels = "CSVs/video6_labels.csv"
+video7_labels = "CSVs/video7_labels.csv"
+video8_labels = "CSVs/video8_labels.csv"
 
 far_return_min_area = 20
 vanish_dead_sec = 8

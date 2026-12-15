@@ -9,7 +9,7 @@ import ac_init
 
 here = os.path.dirname(os.path.abspath(__file__))
 trained_weights = os.path.join(here, "trained_weights.npy")
-video10 = "/Users/aymanaghel/Desktop/LIF/2026_10_08 muted/10muted.mp4"
+video10 = "../2026_10_08 muted/10muted.mp4"
 
 min_far_area = 10
 max_far_area = 100

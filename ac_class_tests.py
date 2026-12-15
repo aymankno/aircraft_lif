@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-video = "/Users/aymanaghel/Desktop/LIF/DKX videos/2026_10_08/BM2A1414.MP4"   # needs audio for the audio test (not the muted)
+video = "../DKX videos/2026_10_08/BM2A1414.MP4"   # needs audio for the audio test (not the muted)
 out_folder = "class_tests_out"                                               # csv + png outputs go here
 
 run_video_test = True

@@ -67,7 +67,7 @@ y_old = None
 fired_2 = False
 
 video1_online = "video.mp4"
-video2_online = "/Users/aymanaghel/Desktop/LIF/aircraft_lif/videos/video2_online.mp4"
+video2_online = "videos/video2_online.mp4"
 #video_3 = "videos/video3.mp4"
 cap = cv2.VideoCapture(video2_online)
 
