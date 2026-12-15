@@ -5,7 +5,7 @@ import time
 import cv2
 import numpy as np
 
-import ac_init
+import ac.ac_init as ac_init
 
 here = os.path.dirname(os.path.abspath(__file__))
 trained_weights = os.path.join(here, "trained_weights.npy")
