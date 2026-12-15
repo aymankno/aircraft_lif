@@ -897,6 +897,49 @@ for n in far_width_in:
     snn.create_synapse(plane_absent, n, weight=INH)
     snn.create_synapse(blind, n, weight=INH)
 
+# hover (dy / dx)
+hover_sec = 3
+hover_leak = 0.3
+hover_drift = 30
+hover_size_leak = 0.1
+hover_size_drift = 12
+is_hover = gate(0.5)
+snn.create_synapse(near_blob_in, is_hover, 1.0)
+snn.create_synapse(blind, is_hover, INH)
+hover_count = counter(frames(hover_sec))
+snn.create_synapse(is_hover, hover_count, 1.0)
+drift_down, drift_up, drift_right, drift_left = [snn.create_neuron(threshold=hover_drift, leak=hover_leak) for i in range(4)]           # for typical deviations to movement; not perfect still
+drift_shrink, drift_grow = [snn.create_neuron(threshold=hover_size_drift, leak=hover_size_leak) for i in range(2)]
+for d in (drift_down, drift_up, drift_right, drift_left, drift_shrink, drift_grow):
+    snn.create_synapse(d, hover_count, -0.5 * frames(hover_sec))
+hover = latch()
+set_reset(hover, hover_count, near_gone_layer[0])
+
+# off path; NOT in standard path for aircraft.
+off_path_sec = 1
+sky_rows = min(k // TILE_COLS for k in far_seed)
+off_tile = {}
+for k in all_tiles:
+    if k // TILE_COLS >= sky_rows:
+        continue
+    off_tile[k] = gate(1.5)
+    snn.create_synapse(blob_tiles[k], off_tile[k], 1.0)
+    snn.create_synapse(raw_big, off_tile[k], 1.0)
+    snn.create_synapse(near_member[k], off_tile[k], -10.0)
+    if k in member:
+        snn.create_synapse(member[k], off_tile[k], -10.0)
+is_off_path = gate(0.5)
+connect(off_tile.values(), is_off_path)
+snn.create_synapse(blind, is_off_path, INH)
+off_path_count = counter(frames(off_path_sec))
+snn.create_synapse(is_off_path, off_path_count, 1.0)
+off_path = latch()
+set_reset(off_path, off_path_count, near_gone_layer[0])
+
+is_helicopter = gate(1.5)
+snn.create_synapse(off_path, is_helicopter, 1.0)
+snn.create_synapse(hover, is_helicopter, 1.0)
+
 aircraft_learning_inputs = speed_layer + shrink_rate_layer + climb_rate_layer + wingspan_layer + [wing_high, wing_low] + wing_high_in + wing_low_in  + nacelle_left_in + nacelle_right_in + [wing_engines] + span_speed_layer + far_width_band    # what the class outputs learn from (STDP)
 
 aircraft_raw_inputs = width_layer + shrink_in + grow_in + wing_high_in + wing_low_in + nacelle_left_in + nacelle_right_in + far_width_in                                            # encoder-fed thermometers, feed the layers above
@@ -1041,6 +1084,13 @@ for decision in [single_piston_decision, helicopter_decision, unknown_decision, 
     snn.create_synapse(pods_seen, decision[0], INH)
 snn.create_synapse(flat_seen, multi_piston_decision[0], INH)
 
+hover_weight = 0.25
+off_path_weight = 0.05                                                                                  # logic only theoretical; nothing to train/test
+snn.create_synapse(hover, helicopter_accumulator[0], hover_weight)
+snn.create_synapse(off_path, helicopter_accumulator[0], off_path_weight)
+for decision in [single_piston_decision, multi_piston_decision, turboprop_decision, jet_decision]:
+    snn.create_synapse(is_helicopter, decision[0], INH)
+
 # touch & goes very commonly from flight school (single) so a tiny push that way. Likely remove
 touch_go_prior = 1.5
 snn.create_synapse(touch_go_decision[0], single_piston_accumulator[0], touch_go_prior)
@@ -1082,7 +1132,7 @@ for k, (layer, acc, decision, lock, gone) in enumerate(aircraft_decisions):
 total_neurons = len(snn.neuron_thresholds)
 total_synapses = len(snn.synapses)
 print()
-### TRAINING BELOW
+### TRAINING BELOW #############################################################################
 print(f"{total_neurons} neurons initialized, {total_synapses} synapses")
 print(f"Training starting . . . {get_time()}")
 
@@ -1259,6 +1309,10 @@ def run_model(video, reverse_video):
             raw_dy = raw_y - raw_y_old                                      # positive = moving down the screen
             spike(frame_idx, moving_v, abs(raw_dy))
             spike(frame_idx, moving_x, abs(raw_x - raw_x_old))
+            spike(frame_idx, drift_down, raw_dy)
+            spike(frame_idx, drift_up, -raw_dy)
+            spike(frame_idx, drift_right, raw_x - raw_x_old)
+            spike(frame_idx, drift_left, raw_x_old - raw_x)
             spike(frame_idx, raw_jump, abs(raw_dy))
             spike(frame_idx + 1, raw_down, raw_dy)                          # +1 frame so it lands with raw_jump's veto
             spike(frame_idx + 1, raw_up, -raw_dy)
@@ -1345,6 +1399,8 @@ def run_model(video, reverse_video):
                     spike(frame_idx + 2, n, (right - 1) * nacelle_scale)
             if near_w_old is not None:
                 value = float(near_w_old - near_w)                              # px lost this frame (POS shrink, NEG grow)
+                spike(frame_idx, drift_shrink, value)
+                spike(frame_idx, drift_grow, -value)
                 spike(frame_idx, shrink_veto, abs(value))
                 if value > 0.5:                                                 # under threshold can't fire it, skip to save memory
                     for n in shrink_in:
