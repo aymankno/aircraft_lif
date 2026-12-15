@@ -1,2 +1,3 @@
 .DS_Store
-trained_weights.npy
+trained_network.npz
+ac/__pycache__/
