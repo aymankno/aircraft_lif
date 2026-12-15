@@ -1,17 +1,15 @@
 # aircraft_counter
 Ayman Aghel - 9/14/2026
 
-V1 = aircraft_counter.py - Custom LIF network coded manually in Python      
 V2 = ac_superneuromat.py - SuperNeuroMAT spiking neural network        
 
 Check out the changelog (40+ entries), now at [CHANGELOG.md](./CHANGELOG.md) !       
 
 video1-10 - [YouTube Link](https://www.youtube.com/playlist?list=PLKrqNoJmfkQE)      
-Note: In changelog, Video9, 10 are labeled in CSV, as in repo. Videos1-8 labeled in notes app, so while 100% accuracies may represent overfitting to location, the model is not capable of seeing the 'answer key' of videos1-8.
+Note: In changelog, Video9, 10 are labeled in CSV, as in repo. Videos1-8 labeled in notes app, so while 100% accuracies may represent overfitting to location, the model is not capable of seeing the 'answer key' of videos1, video3-8. Recently added videos1-8 in CSV, but the model does not see them in training or testing; only used for scoring aircraft classification. Recently began training video2 as well for purposes of type classification, so the model does train on video2 now, updating that figure to 13/13. Planning to film more very soon.
 
-Neuromorphic-inspired network to count and classify takeoffs, landings, and touch-and-goes at untowered airports from video. Aims to achieve high accuracy when counting & classifying aircraft movements at airports for grant applications to improve safety and maintainence. Initially a manually coded custom system of five leaky integrate-and-fire (LIF) neurons coded with NumPy and OpenCV with a heavy dependency on if statements, currently an SNN coded with the SuperNeuroMAT simulator in Python.     
+SNN built with SuperNeuroMAT to count and classify aircraft at untowered by type (ex. jet, piston, helicopter) and phase of flight (takeoff, landing, touch & go) from video for airports' grant applications to improve safety. Includes a dynamic tile-zoning system for dynamic zoning of OpenCV trackers for blobs, achieved a 15/15 accuracy on unseen test footage for events, and aircraft type classification is still in progress. The ultimate goal of the project is deployment with BrainChip's AKD1500 at untowered airports to improve safety, and above a 98% accuracy: the threshold for the counter to be seen as reputable by the FAA.
 
-Note: Elite energy effiency is not yet tested; currently simulated completely with SuperNeuroMAT.        
 
 Latest changes (12/14) - Organized repository, added helicopter inputs:                        
 
