@@ -1088,8 +1088,6 @@ hover_weight = 0.25
 off_path_weight = 0.05                                                                                  # logic only theoretical; nothing to train/test
 snn.create_synapse(hover, helicopter_accumulator[0], hover_weight)
 snn.create_synapse(off_path, helicopter_accumulator[0], off_path_weight)
-for decision in [single_piston_decision, multi_piston_decision, turboprop_decision, jet_decision]:
-    snn.create_synapse(is_helicopter, decision[0], INH)
 
 # touch & goes very commonly from flight school (single) so a tiny push that way. Likely remove
 touch_go_prior = 1.5
