@@ -6,15 +6,7 @@ video2 = "../2026_10_08 muted/2muted.mp4"
 video9_labels = "CSVs/video9_labels.csv"
 video2_labels = "CSVs/video2_labels.csv"
 
-print("'y' to enable, any other key to disable")
-troubleshoot = input("diagnositc? ")
-if troubleshoot == 'y':
-    troubleshoot = True
-else:
-    troubleshoot = False
-
-print(f"{total_neurons} neurons initialized, {total_synapses} synapses")
-print(f"Training starting . . . {get_time()}")
+troubleshoot = False
 
 defined_outputs = {"takeoff": takeoff_layer,
                    "landing": landing_layer,
@@ -37,6 +29,8 @@ def teach(labels):                                  # teacher spikes for ONE tra
                 continue
             start, end, area, movement, direction, aircraft = [x.strip() for x in row.split(',')]
             start, end = int(start), int(end)
+            for f_idx in range(start, end):                                          # plane appearance teacher: every labelled frame
+                snn.add_spike((f_idx + 1), plane_teach, 1.0, exist="dontadd")
             for f_idx in range(start, end, 11):
                 teacher_count[movement] += 1
                 for n in defined_outputs[movement]:
@@ -66,23 +60,13 @@ ascent_takeoff_before = W[np.ix_(ascent_far_ids[:11], takeoff_ids)].mean()
 vanish_landing_before = W[np.ix_(vanish_ids, landing_ids)].mean()
 
 frame_idx = run_model(video9, reverse_video=False)    # simulates as it goes (1 s chunks) so zones update during training, stdp + teacher spikes
-print(f"Forward training complete . . . {get_time()}")
 teach(video2_labels)                                  # 2nd training video: the twin (Seminole) out and back, + a Cessna
 frame_idx = run_model(video2, reverse_video=False)
-print(f"Video 2 training complete . . . {get_time()}")
 
-# zone check: what the teachers learned on video 9 (a latch that's on spiked on the last step)
-on = snn.ispikes[-1]
+# zone check: what the flight zone learned on video 2 (zone neurons fire every step once learned)
 if troubleshoot == True:
-    print("vanish_teach:", snn.ispikes[:, vanish_teach.idx].sum(), " frames:", np.where(snn.ispikes[:, vanish_teach.idx])[0])
-    print("roll_teach:", snn.ispikes[:, roll_teach.idx].sum(), " frames:", np.where(snn.ispikes[:, roll_teach.idx])[0])
-    print("near_teach:", snn.ispikes[:, near_teach.idx].sum(), " raw_recent frames:", snn.ispikes[:, raw_recent.idx].sum())
-print(zone_grid(on))                                                            # GRID: # far zone, + is near zone
-if troubleshoot == True:
-    far_hits = {(k // TILE_COLS, k % TILE_COLS): int(snn.ispikes[:, hit[k].idx].sum()) for k in interior if snn.ispikes[:, hit[k].idx].sum()}
-    print("far tile hits (row, col): count ->", far_hits)
-    print("far tiles dropped (3 strikes):", int(sum(snn.ispikes[:, drop[k].idx].sum() for k in interior)))
-near_seed, far_seed, noisy_seed = zone_tiles(on)                             # tests start from what training learned (reset() wipes the latches)
+    print("zone teaches:", snn.ispikes[:, zone_teach.idx].sum())
+    print(zone_grid(snn.ispikes[-1]))                                               # GRID: # flight zone, x noisy
 
 if troubleshoot == True:
     labels = []
@@ -92,11 +76,9 @@ if troubleshoot == True:
             if row.strip():
                 s, e, area, movement, direction, aircraft = [x.strip() for x in row.split(',')]
                 labels.append((int(s), int(e), movement))
-    for fr in np.where(snn.ispikes[:, teach_any.idx])[0]:
+    for fr in np.where(snn.ispikes[:, zone_teach.idx])[0]:
         inside = [f"{m} {s}-{e}" for s, e, m in labels if s <= fr <= e + frames(3)]
         print(fr, inside[0] if inside else "NOT IN ANY EVENT")
-
-if troubleshoot == True:
     print("BLIND frames:", snn.ispikes[:, blind.idx].sum(), " peak lit tiles:", encoder_stats["peak_lit_tiles"])
     print("Vanish spikes:", snn.ispikes[:, vanish_ids].sum())
     print("Takeoff teacher:", teacher_count["takeoff"] * 10, "actual:", snn.ispikes[:, takeoff_ids].sum())
@@ -113,7 +95,7 @@ ascent_takeoff_after = W[np.ix_(ascent_far_ids[:11], takeoff_ids)].mean()
 
 vanish_landing_after = W[np.ix_(vanish_ids, landing_ids)].mean()
 
-if troubleshoot == True:
+if troubleshoot:
     print()
     print("BEFORE:")
     print("Descent-landing:", descent_landing_before)
@@ -143,8 +125,5 @@ for group, counts in [(aircraft_synapses, aircraft_count), (wing_synapses, wing_
             syn.weight = max(syn.weight - w0, 0.0) * aircraft_peak / max(peak, 1e-9)
         print(f"{name}: {counts[name]} events")
 
-print()
-
-np.savez("trained_network.npz", weights=np.array(snn.synaptic_weights),
-         near_seed=np.array(near_seed, dtype=int), far_seed=np.array(far_seed, dtype=int), noisy_seed=np.array(noisy_seed, dtype=int))
+np.savez("trained_network.npz", weights=np.array(snn.synaptic_weights))      # no zones saved, every clip learns its own
 print(f"Saved trained_network.npz . . . {get_time()}")

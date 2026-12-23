@@ -2,6 +2,7 @@
 import ac_init
 from ac_init import *
 
+### 10-8
 video1 = "../2026_10_08 muted/1muted.mp4"
 video2 = "../2026_10_08 muted/2muted.mp4"
 video3 = "../2026_10_08 muted/3muted.mp4"
@@ -22,6 +23,14 @@ video7_labels = "CSVs/video7_labels.csv"
 video8_labels = "CSVs/video8_labels.csv"
 video10_labels = "CSVs/video10_labels.csv"
 
+### 12-20:
+video11 = "../DKX videos/2026_12_20/video1.MP4"
+video12 = "../DKX videos/2026_12_20/video2.MP4"
+video13 = "../DKX videos/2026_12_20/video3.MP4"
+video14 = "../DKX videos/2026_12_20/video4.MP4"
+video15 = "../DKX videos/2026_12_20/video5.MP4"
+video16 = "../DKX videos/2026_12_20/video6.MP4"
+
 print("'y' to enable, any other key to disable")
 troubleshoot = input("diagnositc? ")
 if troubleshoot == 'y':
@@ -29,15 +38,22 @@ if troubleshoot == 'y':
 else:
     troubleshoot = False
 
+trains = input("training? ")
+if trains == 'y':
+    print("\nTRAINING:")
+    import ac_train
+
 trained = np.load("trained_network.npz")                                 # from ac_train
 if len(trained["weights"]) != len(snn.synaptic_weights):
     raise RuntimeError("trained_network.npz doesn't match ac_init (network changed since training); re-run ac_train")       # courtesy moon_mesh
 snn.synaptic_weights[:] = trained["weights"].tolist()
-ac_init.near_seed, ac_init.far_seed, ac_init.noisy_seed = (trained[k].tolist() for k in ("near_seed", "far_seed", "noisy_seed"))   # run_model reads these from ac_init
+snn.enable_stdp[:] = [False] * len(snn.enable_stdp)                      # testing: the flight zone, return window and plane appearance keep learning
+for syn in zone_synapses + window_synapses + appearance_synapses:        # zone resets per clip, the other two carry over
+    snn.enable_stdp[syn.idx] = True
 
 print(f"{total_neurons} neurons initialized, {total_synapses} synapses")
 print(f"Video testing . . . {get_time()}")
-snn.stdp_setup(Apos, Aneg, positive_update=False, negative_update=False) # turn off stdp training; now in testing
+snn.stdp_setup(Apos, Aneg, positive_update=True, negative_update=False)  # zone, return window, appearance only (above)
 snn.reset()                                                              # to clear spike history for accurate spike counts.
 
 if troubleshoot == True:
@@ -61,7 +77,7 @@ def frame_time(f):
     return times
 
 def test_video(video, video_label, diagnostic_enabled, reversed):
-    snn.stdp_setup(Apos, Aneg, positive_update=False, negative_update=False)
+    snn.stdp_setup(Apos, Aneg, positive_update=True, negative_update=False)
     snn.reset()
 
     frame_num = run_model(video, reverse_video=reversed)                  # simulates the video itself (1 s chunks)
@@ -189,19 +205,13 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
         right = sum(decided == aircraft for movement, start, end, aircraft, decided in type_results)
         print(f"  type accuracy {right}/{len(type_results)} = {(right / len(type_results) * 100):.2f}\n")
 
-print(f"VIDEO10 test (reversed) . . . {get_time()}:")
-test_video(video10, video10_labels, diagnostic_enabled=troubleshoot, reversed=True)
-print(f"VIDEO10 test (fwd) . . . {get_time()}:")
-test_video(video10, video10_labels, diagnostic_enabled=troubleshoot, reversed=False)
-print(f"VIDEO10 finished . . . {get_time()}")
+labeled_videos = [(video1, video1_labels), (video2, video2_labels), (video3, video3_labels), (video4, video4_labels),       # 10-8
+                  (video5, video5_labels), (video6, video6_labels), (video7, video7_labels), (video8, video8_labels)]  
 
-labeled_videos = [(video1, video1_labels), (video2, video2_labels), (video3, video3_labels), (video4, video4_labels),
-                  (video5, video5_labels), (video6, video6_labels), (video7, video7_labels), (video8, video8_labels)]   # hand-checked labels
+dec_videos = video11, video12, video13, video14, video15, video16
 
-print(f"Videos 1-8 tests (fwd) at {get_time()}")
-for idx, (video, labels) in enumerate(labeled_videos):
-    print()
-    print(f"Video {idx+1}" + (" (training)" if video == video2 else ""))
-    test_video(video, labels, diagnostic_enabled=troubleshoot, reversed=False)
-
-print(f"FULL RUN COMPLETE . . . {get_time()}")
+idx = 11
+for video in dec_videos:
+    print(f"\nVIDEO {idx}")
+    test_video(video, None, False, False)
+    idx += 1
