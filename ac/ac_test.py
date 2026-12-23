@@ -2,7 +2,6 @@
 import ac_init
 from ac_init import *
 
-### 10-8
 video1 = "../2026_10_08 muted/1muted.mp4"
 video2 = "../2026_10_08 muted/2muted.mp4"
 video3 = "../2026_10_08 muted/3muted.mp4"
@@ -23,7 +22,6 @@ video7_labels = "CSVs/video7_labels.csv"
 video8_labels = "CSVs/video8_labels.csv"
 video10_labels = "CSVs/video10_labels.csv"
 
-### 12-20:
 video11 = "../DKX videos/2026_12_20/video1.MP4"
 video12 = "../DKX videos/2026_12_20/video2.MP4"
 video13 = "../DKX videos/2026_12_20/video3.MP4"
@@ -47,13 +45,13 @@ trained = np.load("trained_network.npz")                                 # from 
 if len(trained["weights"]) != len(snn.synaptic_weights):
     raise RuntimeError("trained_network.npz doesn't match ac_init (network changed since training); re-run ac_train")       # courtesy moon_mesh
 snn.synaptic_weights[:] = trained["weights"].tolist()
-snn.enable_stdp[:] = [False] * len(snn.enable_stdp)                      # testing: the flight zone, return window and plane appearance keep learning
-for syn in zone_synapses + window_synapses + appearance_synapses:        # zone resets per clip, the other two carry over
+snn.enable_stdp[:] = [False] * len(snn.enable_stdp)
+for syn in zone_synapses + window_synapses + appearance_synapses:
     snn.enable_stdp[syn.idx] = True
 
 print(f"{total_neurons} neurons initialized, {total_synapses} synapses")
 print(f"Video testing . . . {get_time()}")
-snn.stdp_setup(Apos, Aneg, positive_update=True, negative_update=False)  # zone, return window, appearance only (above)
+snn.stdp_setup(Apos, Aneg, positive_update=True, negative_update=False)
 snn.reset()                                                              # to clear spike history for accurate spike counts.
 
 if troubleshoot == True:
@@ -205,7 +203,7 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
         right = sum(decided == aircraft for movement, start, end, aircraft, decided in type_results)
         print(f"  type accuracy {right}/{len(type_results)} = {(right / len(type_results) * 100):.2f}\n")
 
-labeled_videos = [(video1, video1_labels), (video2, video2_labels), (video3, video3_labels), (video4, video4_labels),       # 10-8
+labeled_videos = [(video1, video1_labels), (video2, video2_labels), (video3, video3_labels), (video4, video4_labels),
                   (video5, video5_labels), (video6, video6_labels), (video7, video7_labels), (video8, video8_labels)]  
 
 dec_videos = video11, video12, video13, video14, video15, video16

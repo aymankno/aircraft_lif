@@ -29,7 +29,7 @@ def teach(labels):                                  # teacher spikes for ONE tra
                 continue
             start, end, area, movement, direction, aircraft = [x.strip() for x in row.split(',')]
             start, end = int(start), int(end)
-            for f_idx in range(start, end):                                          # plane appearance teacher: every labelled frame
+            for f_idx in range(start, end):
                 snn.add_spike((f_idx + 1), plane_teach, 1.0, exist="dontadd")
             for f_idx in range(start, end, 11):
                 teacher_count[movement] += 1
@@ -63,10 +63,9 @@ frame_idx = run_model(video9, reverse_video=False)    # simulates as it goes (1 
 teach(video2_labels)                                  # 2nd training video: the twin (Seminole) out and back, + a Cessna
 frame_idx = run_model(video2, reverse_video=False)
 
-# zone check: what the flight zone learned on video 2 (zone neurons fire every step once learned)
 if troubleshoot == True:
     print("zone teaches:", snn.ispikes[:, zone_teach.idx].sum())
-    print(zone_grid(snn.ispikes[-1]))                                               # GRID: # flight zone, x noisy
+    print(zone_grid(snn.ispikes[-1]))
 
 if troubleshoot == True:
     labels = []
@@ -125,5 +124,5 @@ for group, counts in [(aircraft_synapses, aircraft_count), (wing_synapses, wing_
             syn.weight = max(syn.weight - w0, 0.0) * aircraft_peak / max(peak, 1e-9)
         print(f"{name}: {counts[name]} events")
 
-np.savez("trained_network.npz", weights=np.array(snn.synaptic_weights))      # no zones saved, every clip learns its own
+np.savez("trained_network.npz", weights=np.array(snn.synaptic_weights))
 print(f"Saved trained_network.npz . . . {get_time()}")
