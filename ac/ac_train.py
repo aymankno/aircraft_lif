@@ -5,6 +5,8 @@ video9 = "../2026_10_08 muted/9muted.mp4"
 video2 = "../2026_10_08 muted/2muted.mp4"
 video9_labels = "CSVs/video9_labels.csv"
 video2_labels = "CSVs/video2_labels.csv"
+video13_labels = "CSVs/video13_labels.csv"
+video13 = "../DKX videos/2026_12_20/video3.MP4"
 
 troubleshoot = False
 
@@ -62,6 +64,8 @@ vanish_landing_before = W[np.ix_(vanish_ids, landing_ids)].mean()
 frame_idx = run_model(video9, reverse_video=False)    # simulates as it goes (1 s chunks) so zones update during training, stdp + teacher spikes
 teach(video2_labels)                                  # 2nd training video: the twin (Seminole) out and back, + a Cessna
 frame_idx = run_model(video2, reverse_video=False)
+teach(video13_labels)
+frame_idx = run_model(video13, reverse_video=False)
 
 if troubleshoot == True:
     print("zone teaches:", snn.ispikes[:, zone_teach.idx].sum())
@@ -123,6 +127,11 @@ for group, counts in [(aircraft_synapses, aircraft_count), (wing_synapses, wing_
         for syn, w0 in syns:
             syn.weight = max(syn.weight - w0, 0.0) * aircraft_peak / max(peak, 1e-9)
         print(f"{name}: {counts[name]} events")
+
+for name, syns in event_synapses.items():
+    peak = max(syn.weight - w0 for syn, w0 in syns)
+    for syn, w0 in syns:
+        syn.weight = w0 + max(syn.weight - w0, 0.0) * event_peak[name] / max(peak, 1e-9)
 
 np.savez("trained_network.npz", weights=np.array(snn.synaptic_weights))
 print(f"Saved trained_network.npz . . . {get_time()}")

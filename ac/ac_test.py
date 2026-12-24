@@ -206,10 +206,12 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
 labeled_videos = [(video1, video1_labels), (video2, video2_labels), (video3, video3_labels), (video4, video4_labels),
                   (video5, video5_labels), (video6, video6_labels), (video7, video7_labels), (video8, video8_labels)]  
 
-dec_videos = video11, video12, video13, video14, video15, video16
+dec_videos = video11, video12, video14, video15, video16
 
 idx = 11
 for video in dec_videos:
+    if idx == 13:
+        idx = 14
     print(f"\nVIDEO {idx}")
     test_video(video, None, False, False)
     idx += 1

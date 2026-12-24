@@ -1,0 +1,13 @@
+start,end,area,movement,direction,aircraft
+210,390,near,landing,away,single_piston
+3147,3806,both,takeoff,away,single_piston
+5005,5694,both,takeoff,away,helicopter
+9980,10280,near,landing,away,single_piston
+19870,20380,both,takeoff,away,single_piston
+25654,26074,both,takeoff,away,single_piston
+26464,26763,near,landing,away,single_piston
+32787,33057,near,landing,away,multi_piston
+36414,37013,both,takeoff,away,single_piston
+38721,39111,both,takeoff,away,single_piston
+42887,43217,near,landing,away,single_piston
+45704,46154,far,takeoff,away,single_piston

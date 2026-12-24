@@ -343,9 +343,13 @@ for layer, decision in output_decisions:
         for post in decision:
             snn.create_synapse(pre, post, weight=1.0, stdp_enabled=False)
 
+event_peak = {"landing": 0.04, "takeoff": 0.075}
+event_synapses = {"landing": [], "takeoff": []}
 for pre in event_learning_inputs:
-    for post in landing_layer + takeoff_layer:          # touch/go is decided by returned; learned direction weights only added noise
-        snn.create_synapse(pre, post, weight=rng.uniform(0.0035, 0.0084), stdp_enabled=True)
+    for name, layer in (("landing", landing_layer), ("takeoff", takeoff_layer)):          # touch/go is decided by returned; learned direction weights only added noise
+        for post in layer:
+            w0 = rng.uniform(0.0035, 0.0084)
+            event_synapses[name].append((snn.create_synapse(pre, post, weight=w0, stdp_enabled=True), w0))
 
 for pre in sizing_inputs:
     for post in sizing_outputs:
@@ -353,7 +357,8 @@ for pre in sizing_inputs:
 
 for pre in vanished_layer:
     for post in landing_layer:
-        snn.create_synapse(pre, post, weight=rng.uniform(0.0035, 0.0084), stdp_enabled=True)
+        w0 = rng.uniform(0.0035, 0.0084)
+        event_synapses["landing"].append((snn.create_synapse(pre, post, weight=w0, stdp_enabled=True), w0))
 
 for pre in blob_detected_layer:
     for post in aircraft_detected_layer:
@@ -385,6 +390,16 @@ snn.create_synapse(near_big, near_takeoff_feat, weight=1.0, delay=5)
 snn.create_synapse(near_back, near_takeoff_feat, weight=-2.0)
 snn.create_synapse(near_back, takeoff_feat, weight=-2.0)
 snn.create_synapse(far_back, takeoff_feat, weight=-2.0)       # far mirror (was: video 8 touch/go climbed into a takeoff before far_rising caught up)
+sidestep = gate(0.5)
+connect(far_dx_right + far_dx_left, sidestep)
+connect(ascent_far_layer + descent_far_layer, sidestep, -1.0)
+sideways = snn.create_neuron(threshold=10, leak=0.5)
+snn.create_synapse(sidestep, sideways, 1.0)
+cross_hold, cross_timer = latch(), counter(frames(1))
+set_reset(cross_hold, sideways, cross_timer)
+snn.create_synapse(cross_hold, cross_timer, 1.0)
+snn.create_synapse(sideways, cross_timer, -(0.5 * frames(1) + 0.25))
+snn.create_synapse(cross_hold, takeoff_feat, -0.3)
 snn.create_synapse(ascent_near_layer[0], near_takeoff_feat, weight=1.0, delay=5, stdp_enabled=False)   # delay 5 = returned settles first
 for pre in returned_layer:
     snn.create_synapse(pre, near_takeoff_feat, weight=-2.0, stdp_enabled=False)                        # climbing after a return = touch/go
@@ -488,6 +503,10 @@ for r in (near_return, far_return):
     snn.create_synapse(r, early_return, 1.0)
 snn.create_synapse(touched, early_return, -10.0)
 snn.create_synapse(early_return, went_around, 1.0)
+gone_back = gate(1.5)
+connect([touched, window_open], gone_back)
+snn.create_synapse(gone_back, climb_didnt_vanish, INH)
+snn.create_synapse(ret_echo, came_down, -10.0)
 low_approach = edge(went_around)          # one pulse per go-around = the count
 
 land_now = gate(1.2)
