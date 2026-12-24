@@ -1,6 +1,7 @@
 ### Ayman Aghel 10/5/2026
 import ac_init
 from ac_init import *
+from ac_troubleshoot import *
 
 video1 = "../2026_10_08 muted/1muted.mp4"
 video2 = "../2026_10_08 muted/2muted.mp4"
@@ -29,43 +30,29 @@ video14 = "../DKX videos/2026_12_20/video4.MP4"
 video15 = "../DKX videos/2026_12_20/video5.MP4"
 video16 = "../DKX videos/2026_12_20/video6.MP4"
 
+deep_diagnostic = False
 print("'y' to enable, any other key to disable")
-troubleshoot = input("diagnositc? ")
-if troubleshoot == 'y':
-    troubleshoot = True
+live_troubleshoot = input("live diagnositc? ")
+if live_troubleshoot == 'y':
+    live_troubleshoot = True
 else:
-    troubleshoot = False
+    live_troubleshoot = False
 
-trains = input("training? ")
-if trains == 'y':
-    print("\nTRAINING:")
-    import ac_train
-
-trained = np.load("trained_network.npz")                                 # from ac_train
+trained = np.load("trained_network.npz")                       # from ac_train
 if len(trained["weights"]) != len(snn.synaptic_weights):
-    raise RuntimeError("trained_network.npz doesn't match ac_init (network changed since training); re-run ac_train")       # courtesy moon_mesh
+    print("\nNetwork changed, training now . . .")       # courtesy moon_mesh
+    import ac_train
+    trained = np.load("trained_network.npz")
+
 snn.synaptic_weights[:] = trained["weights"].tolist()
 snn.enable_stdp[:] = [False] * len(snn.enable_stdp)
 for syn in zone_synapses + window_synapses + appearance_synapses:
     snn.enable_stdp[syn.idx] = True
 
-print(f"{total_neurons} neurons initialized, {total_synapses} synapses")
+print(f"\n{total_neurons} neurons and {total_synapses} synapses initialized")
 print(f"Video testing . . . {get_time()}")
 snn.stdp_setup(Apos, Aneg, positive_update=True, negative_update=False)
 snn.reset()                                                              # to clear spike history for accurate spike counts.
-
-if troubleshoot == True:
-    frame_num = run_model(video10, reverse_video=False)                  # simulates as it goes
-    print()
-    print("NEAR Descent layer", snn.ispikes[0:frame_num, descent_near_ids ].sum())
-    print("NEAR Ascent layer", snn.ispikes[0:frame_num, ascent_near_ids ].sum())
-    print("FAR Descent layer", snn.ispikes[0:frame_num, descent_far_ids ].sum())
-    print("FAR Ascent layer", snn.ispikes[0:frame_num, ascent_far_ids ].sum())
-    print("Vanished layer", snn.ispikes[0:frame_num, vanish_ids ].sum())
-    print("Takeoff layer", snn.ispikes[0:frame_num, takeoff_ids ].sum())
-    print("Landing layer", snn.ispikes[0:frame_num, landing_ids ].sum())
-    print("Touch/go layer", snn.ispikes[0:frame_num, touch_go_ids ].sum())
-    print()
 
 def frame_time(f):
     times = []
@@ -100,8 +87,7 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
     print("Landing at:", frame_time(landing_frames))
     print("Takeoff at:", frame_time(takeoff_frames))
     print("Touch & go at:", frame_time(touch_go_frames))
-    print()
-    print("Landings:", landings, " Takeoffs:", takeoffs, " Touch-and-goes:", touch_gos)
+    print("\nLandings:", landings, " Takeoffs:", takeoffs, " Touch-and-goes:", touch_gos)
     print("Operations:", landings + takeoffs + 2 * touch_gos) # In FAA reporting, touch/go count as 2 movements
     print("Aircraft types:", {name: int(rows[:, d[0].idx].sum()) for name, d in aircraft_event_types.items() if rows[:, d[0].idx].sum()})
     print("Wing engines hand:", {"pods": int(rows[:, pods_acc.idx].sum()), "flat": int(rows[:, flat_acc.idx].sum())},
@@ -150,6 +136,7 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
     
     rev_lag = {"takeoff": 10 * 30, "landing": 55 * 30, "touch/go": 15 * 30}
     rev_lead = {"takeoff": 10 * 30, "landing": 0, "touch/go": 0}
+
     if reversed:
         lead, lag = rev_lead, rev_lag
 
@@ -209,9 +196,36 @@ labeled_videos = [(video1, video1_labels), (video2, video2_labels), (video3, vid
 dec_videos = video11, video12, video14, video15, video16
 
 idx = 11
+
 for video in dec_videos:
     if idx == 13:
         idx = 14
     print(f"\nVIDEO {idx}")
-    test_video(video, None, False, False)
+    test_video(video, video_label=None, reversed=False, diagnostic_enabled=deep_diagnostic)
+
+    if live_troubleshoot:
+        is_issue = input("issues? ")
+        if is_issue == 'y':
+            while True:
+                issue_time = input("\ntime: ")
+                issue_type = input("'miss' or 'misount' ")
+                issue_event = input("'t', 'l', or 't/g' ")
+                run_diagnostic(video, issue_event, issue_type, issue_time)
+    idx += 1
+
+if live_troubleshoot == False:
+    is_issue = input("\nissues? ")
+    if is_issue == 'y':
+        while True:
+            video = input("\nvideo (ex. 'video11') ")
+            issue_time = input("\ntime: ")
+            issue_type = input("'miss' or 'misount' ")
+            issue_event = input("'t', 'l', or 't/g' ")
+            run_diagnostic(video, issue_event, issue_type, issue_time)
+
+
+idx = 1
+for video, label in labeled_videos:
+    print(f"\nVIDEO {idx}")
+    test_video(video=video, video_label=label, diagnostic_enabled=False, reversed=False)
     idx += 1
