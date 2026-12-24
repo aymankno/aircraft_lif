@@ -4,6 +4,8 @@ import cv2
 import numpy as np
 import time
 
+### NOT BEING UPDATED; REFER TO AC_INIT, AC_TEST, AC_TRAIN
+
 rng = np.random.default_rng(0)
 
 snn = SNN()
