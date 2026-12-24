@@ -61,6 +61,37 @@ def set_reset(l, on, off):       # latch = True on "on", False on "off"
     snn.create_synapse(on, l, weight=1.0)
     snn.create_synapse(off, l, weight=-10.0)
 
+def clip(v, c):
+    return max(-c, min(c, v))
+
+def retimer(n, restarts):
+    c, t = counter(n), gate(0.5)
+    snn.create_synapse(c, t, 1.0)
+    for r in restarts:
+        snn.create_synapse(r, c, 1e3)
+        snn.create_synapse(r, t, INH, delay=2)
+    return c, t
+
+def pair(a, b, resets=()):
+    for x, y in ((a, b), (b, a)):
+        g = gate(0.5)
+        snn.create_synapse(x, g, 1.0)
+        snn.create_synapse(g, y, snn.neuron_thresholds[x.idx])
+        for r in resets:
+            snn.create_synapse(r, g, INH, delay=2)
+
+def mirror(n):
+    i = n.idx
+    m = snn.create_neuron(threshold=snn.neuron_thresholds[i], leak=snn.neuron_leaks[i])
+    resets = []
+    for a, b, w in list(zip(snn.pre_synaptic_neuron_ids, snn.post_synaptic_neuron_ids, snn.synaptic_weights)):
+        if b == i and a != i:
+            snn.create_synapse(a, m, w if w >= 1e3 or w <= -1e5 else -w)
+            if w >= 1e3:
+                resets.append(a)
+    pair(n, m, resets)
+    return m
+
 def edge(src):                   # was: seen and not was_seen -> fires on src's first step only
     e, relay = gate(0.5), gate(0.5)          # relay: SuperNeuroMAT allows one synapse per pre/post pair
     snn.create_synapse(src, e, weight=1.0)
@@ -174,13 +205,13 @@ for n in far_dx_right:
 for n in far_dx_left:
     snn.create_synapse(n, far_cross[1], 0.5)
     snn.create_synapse(n, far_cross[0], -0.5)
+pair(far_cross[0], far_cross[1])
 crossing = latch()
-cross_timer = counter(frames(cross_sec))
+cross_timer, cross_out = retimer(frames(cross_sec), far_cross)
 snn.create_synapse(crossing, cross_timer, 1.0)
-snn.create_synapse(cross_timer, crossing, -10.0)
+snn.create_synapse(cross_out, crossing, -10.0)
 for n in far_cross:
     snn.create_synapse(n, crossing, 1.0)
-    snn.create_synapse(n, cross_timer, -(0.5 * frames(cross_sec) + 0.25))
 far_desc_ok = gate(0.5)
 snn.create_synapse(descent_far_layer[0], far_desc_ok, 1.0)
 snn.create_synapse(crossing, far_desc_ok, INH)
@@ -190,6 +221,7 @@ far_recent_descent = latch()
 far_recent_timer = counter(frames(10))
 snn.create_synapse(far_desc_ok, far_descent_count, weight=1.0)
 snn.create_synapse(ascent_far_layer[0], far_descent_count, weight=-1.0)
+mirror(far_descent_count)
 set_reset(far_recent_descent, far_descent_count, far_recent_timer)
 snn.create_synapse(far_recent_descent, far_recent_timer, weight=1.0)
 snn.create_synapse(descent_far_layer[0], far_recent_timer, weight=-1.0)
@@ -240,6 +272,7 @@ far_climb_n = 8             # net far-ascent frames (descents subtract) -> ~1 s 
 far_ascent_count = snn.create_neuron(threshold=far_climb_n, leak=0.2)      # mirror of far_descent_count, leak drains taxi jitter
 snn.create_synapse(ascent_far_layer[0], far_ascent_count, weight=1.0)
 snn.create_synapse(descent_far_layer[0], far_ascent_count, weight=-1.0)
+mirror(far_ascent_count)
 far_rising = latch()
 set_reset(far_rising, far_ascent_count, far_missing_count)
 far_back_trig = gate(1.5)
@@ -518,6 +551,11 @@ snn.create_synapse(landing_gate[0], land_now, INH)
 snn.create_synapse(went_around, land_now, INH)
 snn.create_synapse(land_now, landing_accumulator[0], landing_accumulator[0].threshold + 1.0)
 snn.create_synapse(land_now, landing_gate[0], -5.0, delay=5)
+land_done = latch()
+snn.create_synapse(land_now, land_done, 1.0)
+for trigger in (vanish_trigger, far_vanish_trigger):
+    snn.create_synapse(trigger, land_done, -10.0)
+snn.create_synapse(land_done, land_now, INH)
 
 vanished_b = [latch() for k in vanished_layer]
 for k, cell in enumerate(vanished_b):
@@ -581,8 +619,13 @@ snn.create_synapse(a_decided, undecided, -10.0)
 soon_after_vanish = gate(0.5)
 connect(vanished_layer[:go_around_sec], soon_after_vanish)
 snn.create_synapse(soon_after_vanish, takeoff_decision[0], -13.0)     # on the decision, learned ascent -> takeoff weights skip the feature vetoes
+far_vanish_hold_sec = 3
+far_vanish_recent = latch()
+fv_timer, fv_out = retimer(frames(far_vanish_hold_sec), [far_vanish_trigger])
+set_reset(far_vanish_recent, far_vanish_trigger, fv_out)
+snn.create_synapse(far_vanish_recent, fv_timer, 1.0)
 climb_prior_trig = gate(1.5)
-connect([far_vanish_trigger, near_rising], climb_prior_trig)
+connect([far_vanish_recent, near_rising], climb_prior_trig)
 climb_prior = latch()
 set_reset(climb_prior, climb_prior_trig, near_missing_count)
 snn.create_synapse(climb_prior, soon_after_vanish, INH)
@@ -592,6 +635,9 @@ set_reset(departed, takeoff_decision[0], plane_absent)
 snn.create_synapse(tg_climb, takeoff_decision[0], INH)
 for r in (near_return, far_return):
     snn.create_synapse(departed, r, INH)
+for trigger in (vanish_trigger, far_vanish_trigger):
+    snn.create_synapse(trigger, departed, -10.0)
+    snn.create_synapse(trigger, tg_climb, -10.0)
 
 # no near-climb takeoff from a plane that left the near zone < 20 s ago (was: go-around 2 on reversed video 10, descent never registered so nothing armed)
 near_left_recent = latch()                                  # a plane left the near zone in the last 20 s
@@ -698,7 +744,9 @@ for k in range(TILE_COLS * TILE_ROWS):
     snn.create_synapse(blind, act_layer[k], INH)                           # a camera bump isn't noise
     snn.create_synapse(act_layer[k], habit[k], 1.0)
     snn.create_synapse(noisy_tile[k], quiet[k], 1.0)                       # calm frames count up...
-    snn.create_synapse(act_layer[k], quiet[k], -1.0)                       # ...active frames count down
+    act_noisy = gate(1.5)
+    connect([act_layer[k], noisy_tile[k]], act_noisy)
+    snn.create_synapse(act_noisy, quiet[k], -1.0)                       # ...active frames count down
     set_reset(noisy_tile[k], habit[k], quiet[k])
 
 def presence_inputs(present_count, missing_count):   # encoder -> gate -> counter so blind can block it (INH on a leaky counter never wears off)
@@ -747,6 +795,7 @@ raw_big = gate(99.5)                                                        # ra
 all_tiles = range(TILE_COLS * TILE_ROWS)
 zone_drift_px = 6
 zone_drift_leak = 0.02
+zone_drift_clip = 500
 zone_burst_n = 4
 zone_bursts = 1
 climb_drift, sink_drift = [snn.create_neuron(threshold=zone_drift_px, leak=zone_drift_leak) for i in range(2)]
@@ -769,6 +818,14 @@ zone_teach = gate(0.5)
 for d in (climb_drift, sink_drift):
     snn.create_synapse(drift_reset, d, 1e3)
     snn.create_synapse(d, zone_teach, 1.0)
+gc, gs = gate(0.5), gate(0.5)
+for x, g, y in ((climb_drift, gc, sink_drift), (sink_drift, gs, climb_drift)):
+    snn.create_synapse(x, g, 1.0)
+    snn.create_synapse(g, y, 1e3)
+    snn.create_synapse(drift_reset, g, INH, delay=2)
+    snn.create_synapse(g, zone_teach, -1.0, delay=2)
+snn.create_synapse(gc, gs, INH, delay=2)
+snn.create_synapse(gs, gc, INH, delay=2)
 snn.create_synapse(raw_jump, zone_teach, INH)
 snn.create_synapse(raw_reshape, zone_teach, INH)
 snn.create_synapse(teach_block, zone_teach, INH)
@@ -780,12 +837,13 @@ for d in (climb_drift, sink_drift):
     ev = gate(0.5)
     snn.create_synapse(d, ev, 1.0)
     snn.create_synapse(drift_reset, ev, INH, delay=2)
+    snn.create_synapse(gs if d is climb_drift else gc, ev, INH, delay=2)
     snn.create_synapse(raw_jump, ev, INH)
     snn.create_synapse(blind, ev, INH)
-    rec, timer = latch(), counter(frames(sway_sec))
-    set_reset(rec, ev, timer)
+    rec = latch()
+    timer, timer_out = retimer(frames(sway_sec), [ev])
+    set_reset(rec, ev, timer_out)
     snn.create_synapse(rec, timer, 1.0)
-    snn.create_synapse(ev, timer, -(0.5 * frames(sway_sec) + 0.25))
     snn.create_synapse(rec, sway, 1.0)
 snn.create_synapse(sway, zone_teach, INH)
 zone_thr = (zone_bursts - 0.5) * sum(Apos)
@@ -837,18 +895,18 @@ shake_px = 10
 shake_sec = 10
 small_shake = [snn.create_neuron(threshold=shake_px, leak=shake_leak) for k in all_tiles]
 shaky = [latch() for k in all_tiles]
-shaky_timer = [counter(frames(shake_sec)) for k in all_tiles]
+shaky_timer = [retimer(frames(shake_sec), [small_shake[k]]) for k in all_tiles]
 for k in all_tiles:
     snn.create_synapse(small_shake[k], shaky[k], 1.0)
-    snn.create_synapse(shaky[k], shaky_timer[k], 1.0)
-    snn.create_synapse(shaky_timer[k], shaky[k], -10.0)
-    snn.create_synapse(small_shake[k], shaky_timer[k], -(0.5 * frames(shake_sec) + 0.25))
+    snn.create_synapse(shaky[k], shaky_timer[k][0], 1.0)
+    snn.create_synapse(shaky_timer[k][1], shaky[k], -10.0)
     snn.create_synapse(shaky[k], small_teach[k], INH)
 for k in all_tiles:
     snn.create_synapse(small_jump[k], small_reset[k], 1.0)
     for d in (small_climb[k], small_sink[k]):
         snn.create_synapse(small_reset[k], d, 1e3)
         snn.create_synapse(d, small_teach[k], 0.6)
+    pair(small_climb[k], small_sink[k], [small_reset[k]])
     snn.create_synapse(small_jump[k], small_teach[k], INH)
     snn.create_synapse(small_reset[k], small_teach[k], INH, delay=2)
     snn.create_synapse(blind, small_teach[k], INH)
@@ -1011,8 +1069,9 @@ climb_span_layer = []
 for k in range(25):
     leak = (k + 1) * span_step * 2 * span_scale / FPS
     lvl = snn.create_neuron(threshold=leak * climb_window, leak=leak)
-    connect(climb_span_in, lvl, 1.0)
-    connect(sink_span_in, lvl, -1.0)
+    cap = int(leak * climb_window + leak)
+    connect(climb_span_in[:cap], lvl, 1.0)
+    connect(sink_span_in[:cap], lvl, -1.0)
     climb_span_layer.append(lvl)
 frac_scale = 200
 frac_step = 0.0005
@@ -1021,8 +1080,9 @@ shrink_frac_layer = []
 for k in range(25):
     leak = (k + 1) * frac_step * 2 * frac_scale
     lvl = snn.create_neuron(threshold=leak * shrink_window, leak=leak)
-    connect(shrink_frac_in, lvl, 1.0)
-    connect(grow_frac_in, lvl, -1.0)
+    cap = int(leak * shrink_window + leak)
+    connect(shrink_frac_in[:cap], lvl, 1.0)
+    connect(grow_frac_in[:cap], lvl, -1.0)
     shrink_frac_layer.append(lvl)
 for n in climb_span_in + sink_span_in + shrink_frac_in + grow_frac_in:
     snn.create_synapse(plane_absent, n, INH)
@@ -1033,6 +1093,8 @@ for n in sink_span_in:
     snn.create_synapse(veto["descent_far"], n, INH)
 for n in shrink_frac_in + grow_frac_in:
     snn.create_synapse(shrink_veto, n, INH)
+for n in climb_span_layer + shrink_frac_layer:
+    mirror(n)
 
 # wing position
 wing_scale = 20
@@ -1052,6 +1114,7 @@ snn.create_synapse(wing_high_in[wing_margin], wing_high_acc, 1.0)
 snn.create_synapse(wing_low_in[wing_margin], wing_high_acc, -1.0)
 snn.create_synapse(wing_low_in[wing_margin], wing_low_acc, 1.0)
 snn.create_synapse(wing_high_in[wing_margin], wing_low_acc, -1.0)
+pair(wing_high_acc, wing_low_acc)
 wing_high, wing_low = latch(), latch()
 set_reset(wing_high, wing_high_acc, wing_low_acc)
 set_reset(wing_low, wing_low_acc, wing_high_acc)
@@ -1133,17 +1196,19 @@ hover_size_drift = 12
 is_hover = gate(1.5)
 snn.create_synapse(near_blob_in, is_hover, 1.0)
 snn.create_synapse(blind, is_hover, INH)
-hover_count = counter(frames(hover_sec))
-snn.create_synapse(is_hover, hover_count, 1.0)
 drift_down, drift_up, drift_right, drift_left = [snn.create_neuron(threshold=hover_drift, leak=hover_leak) for i in range(4)]           # for typical deviations to movement; not perfect still
 drift_shrink, drift_grow = [snn.create_neuron(threshold=hover_size_drift, leak=hover_size_leak) for i in range(2)]
-for d in (drift_down, drift_up, drift_right, drift_left, drift_shrink, drift_grow):
-    snn.create_synapse(d, hover_count, -0.5 * frames(hover_sec))
+for a, b in ((drift_down, drift_up), (drift_right, drift_left), (drift_shrink, drift_grow)):
+    pair(a, b)
+hover_count, hover_out = retimer(frames(hover_sec), [drift_down, drift_up, drift_right, drift_left, drift_shrink, drift_grow])
+snn.create_synapse(is_hover, hover_count, 1.0)
 hover = latch()
-set_reset(hover, hover_count, near_gone_layer[0])
+set_reset(hover, hover_out, near_gone_layer[0])
 hover_grow_px = 6
 hover_grow_leak = 0.02
 grow_slow = snn.create_neuron(threshold=hover_grow_px, leak=hover_grow_leak)
+shrink_slow = snn.create_neuron(threshold=hover_grow_px, leak=hover_grow_leak)
+pair(grow_slow, shrink_slow)
 grow_recent = latch()
 grow_timer = counter(frames(hover_sec))
 set_reset(grow_recent, grow_slow, grow_timer)
@@ -1166,7 +1231,6 @@ snn.create_synapse(teach_recent, teach_timer, 1.0)
 snn.create_synapse(zone_teach, teach_timer, -1.0)
 aspect_edges = [0.35, 0.6, 1.0, 1.6, 2.5, 4.0]
 contrast_edges = [10, 15]
-shape_min_px = 8
 plane_thr = 30 * sum(Apos)
 plane_teach = gate(0.5)
 teach_hold = latch()
@@ -1177,13 +1241,16 @@ snn.create_synapse(teach_hold, teach_hold_timer, 1.0)
 snn.create_synapse(teach_hold_timer, teach_hold, -10.0)
 snn.create_synapse(teach_hold, plane_teach, 1.0)
 appearance_synapses = []
-def learned_bins(edges, junk_acc, ok_any):
-    T = [gate(0.0)] + [gate(e) for e in edges]
-    for i in range(len(T)):
-        b = gate(0.5)
-        snn.create_synapse(T[i], b, 1.0)
-        if i + 1 < len(T):
-            snn.create_synapse(T[i + 1], b, INH)
+def learned_bins(edges, junk_acc, ok_any, pair=False):
+    ins = [[gate(0.0)] + [gate(e) for e in edges] for k in range(2 if pair else 1)]
+    bins = []
+    for i in range(len(edges) + 1):
+        b = gate(len(ins) - 0.5)
+        for T in ins:
+            snn.create_synapse(T[i], b, 1.0)
+            if i + 1 < len(T):
+                snn.create_synapse(T[i + 1], b, INH)
+        bins.append(b)
         occ_acc, occ, occ_timer = snn.create_neuron(threshold=10, leak=0.5), latch(), counter(frames(1))
         snn.create_synapse(b, occ_acc, 1.0)
         snn.create_synapse(occ_acc, occ, 1.0)
@@ -1205,28 +1272,30 @@ def learned_bins(edges, junk_acc, ok_any):
         connect([occ, plane_known], ok)
         snn.create_synapse(veto, junk_acc, 2.0)
         snn.create_synapse(ok, ok_any, 1.0)
-    return T
+    return ins, bins
 def appearance(missing, blocked):
     junk_acc = snn.create_neuron(threshold=10, leak=0.5)
     ok_count = counter(10)
     aspect_ok, contrast_ok, both_ok = gate(0.5), gate(0.5), gate(1.5)
-    aspect_in = learned_bins(aspect_edges, junk_acc, aspect_ok)
-    contrast_in = learned_bins(contrast_edges, junk_acc, contrast_ok)
+    aspect_in, aspect_bins = learned_bins(aspect_edges, junk_acc, aspect_ok, pair=True)
+    contrast_in, _ = learned_bins(contrast_edges, junk_acc, contrast_ok)
     no_shape = gate(0.5)
     snn.create_synapse(always_on, no_shape, 1.0)
-    snn.create_synapse(aspect_in[0], no_shape, INH)
+    for b in aspect_bins:
+        snn.create_synapse(b, no_shape, INH)
     shape_ok = gate(0.5)
     connect([aspect_ok, no_shape], shape_ok)
     connect([shape_ok, contrast_ok], both_ok)
     snn.create_synapse(both_ok, junk_acc, -1.0)
     snn.create_synapse(both_ok, ok_count, 1.0)
+    mirror(junk_acc)
     junk = latch()
     snn.create_synapse(junk_acc, junk, 1.0)
     snn.create_synapse(ok_count, junk, -10.0)
     snn.create_synapse(missing, junk, -10.0)
     for n in blocked:
         snn.create_synapse(junk, n, INH)
-    return aspect_in, contrast_in, junk
+    return aspect_in, contrast_in[0], junk
 near_aspect, near_contrast, near_junk = appearance(near_missing, ascent_near_layer + descent_near_layer + down_steps + up_steps)
 far_aspect, far_contrast, far_junk = appearance(far_missing, ascent_far_layer + descent_far_layer)
 
@@ -1259,11 +1328,13 @@ for layer, w in ((descent_far_layer, 1.0), (ascent_far_layer, -1.0)):
         snn.create_synapse(n, step_ok, 1.0)
         snn.create_synapse(crossing, step_ok, INH)
         snn.create_synapse(step_ok, far_sink, w)
+mirror(far_sink)
 far_sink_ground = gate(1.5)
 snn.create_synapse(far_sink, far_sink_ground, 1.0)
 snn.create_synapse(far_on_ground, far_sink_ground, 1.0, delay=3)
 snn.create_synapse(crossing, far_sink_ground, INH)
 snn.create_synapse(far_sink_ground, far_gdesc_count, 10.0)
+mirror(far_gdesc_count)
 ground_recent = latch()
 ground_timer = counter(frames(ground_sec))
 set_reset(ground_recent, on_ground, ground_timer)
@@ -1369,14 +1440,13 @@ snn.create_synapse(event_any, type_unlock, 1.0, delay=50)                   # an
 type_identified = gate(0.5)                                                 # done: any type decided, early or at the read
 late_wipe_sec = 30
 wipe_pending = latch()                                                      # plane_gone: wipe 30 s later, main tracker can lose a far plane that's still there
-wipe_timer = counter(frames(late_wipe_sec))
+wipe_timer, wipe_out = retimer(frames(late_wipe_sec), [type_identified])
 late_clear = gate(0.5)
 snn.create_synapse(landing_clear, wipe_pending, 1.0)
 snn.create_synapse(wipe_pending, wipe_timer, 1.0)
-snn.create_synapse(wipe_timer, late_clear, 1.0)
+snn.create_synapse(wipe_out, late_clear, 1.0)
 snn.create_synapse(late_clear, wipe_pending, -10.0)
 snn.create_synapse(type_identified, wipe_pending, -10.0)
-snn.create_synapse(type_identified, wipe_timer, -0.5 * frames(late_wipe_sec))
 snn.create_synapse(late_clear, type_unlock, 1.0)
 type_reset = gate(0.5)
 connect([type_identified, late_clear, type_unlock], type_reset)
@@ -1622,16 +1692,18 @@ def run_model(video, reverse_video):
         if far_y is not None:
             spike(frame_idx, far_ground[tile_of(far_x, far_y)], 2.0)
             far_c = blob_contrast(gray, bg, mask, far_x, far_y, far_w, far_h)
-            if min(far_w, far_h) >= shape_min_px:
-                for n in far_aspect:
-                    spike(frame_idx, n, far_w / far_h)
+            for n in far_aspect[0]:
+                spike(frame_idx, n, (far_w - 1) / (far_h + 1))
+            for n in far_aspect[1]:
+                spike(frame_idx, n, (far_w + 1) / max(far_h - 1, 1))
             for n in far_contrast:
                 spike(frame_idx, n, far_c)
         if near_y is not None:
             near_c = blob_contrast(gray, bg, mask, near_x, near_y, near_w, near_h)
-            if min(near_w, near_h) >= shape_min_px:
-                for n in near_aspect:
-                    spike(frame_idx, n, near_w / near_h)
+            for n in near_aspect[0]:
+                spike(frame_idx, n, (near_w - 1) / (near_h + 1))
+            for n in near_aspect[1]:
+                spike(frame_idx, n, (near_w + 1) / max(near_h - 1, 1))
             for n in near_contrast:
                 spike(frame_idx, n, near_c)
         raw_y, raw_area, raw_x, _, raw_h = track(mask, raw_zone, min_far_area, max_near_area)   # raw: no size split, only for learning zones
@@ -1668,8 +1740,8 @@ def run_model(video, reverse_video):
             if k in small and k in small_old:
                 (x, y, w, h, _), (xo, yo, wo, ho, _) = small[k], small_old[k]
                 spike(frame_idx, small_jump[k], max(abs(y - yo) / max(h, ho), abs(x - xo) / max(w, wo)))
-                spike(frame_idx, small_climb[k], yo - y)
-                spike(frame_idx, small_sink[k], y - yo)
+                spike(frame_idx, small_climb[k], clip(yo - y, slow_px))
+                spike(frame_idx, small_sink[k], clip(y - yo, slow_px))
                 spike(frame_idx, small_shake[k], abs(y - yo))
             else:
                 spike(frame_idx, small_jump[k], 2.0)
@@ -1692,8 +1764,8 @@ def run_model(video, reverse_video):
             spike(frame_idx, raw_big, raw_area)
         if raw_y is not None and raw_y_old is not None:
             raw_dy = raw_y - raw_y_old                                      # positive = moving down the screen
-            spike(frame_idx, climb_drift, -raw_dy)
-            spike(frame_idx, sink_drift, raw_dy)
+            spike(frame_idx, climb_drift, clip(-raw_dy, zone_drift_clip))
+            spike(frame_idx, sink_drift, clip(raw_dy, zone_drift_clip))
             spike(frame_idx, raw_jump, abs(raw_dy) / raw_h)
             spike(frame_idx, raw_drop, raw_dy / raw_h)
             spike(frame_idx, raw_lift, -raw_dy / raw_h)
@@ -1790,9 +1862,10 @@ def run_model(video, reverse_video):
                     spike(frame_idx + 2, n, (right - 1) * nacelle_scale)
             if near_w_old is not None:
                 value = float(near_w_old - near_w)                              # px lost this frame (POS shrink, NEG grow)
-                spike(frame_idx, drift_shrink, value)
-                spike(frame_idx, drift_grow, -value)
-                spike(frame_idx, grow_slow, -value)
+                spike(frame_idx, drift_shrink, clip(value, hover_size_drift))
+                spike(frame_idx, drift_grow, clip(-value, hover_size_drift))
+                spike(frame_idx, grow_slow, clip(-value, hover_grow_px))
+                spike(frame_idx, shrink_slow, clip(value, hover_grow_px))
                 spike(frame_idx, shrink_veto, abs(value))
                 if value > 0.5:                                                 # under threshold can't fire it, skip to save memory
                     for n in shrink_in:
@@ -1817,10 +1890,10 @@ def run_model(video, reverse_video):
             old_far_area = None
 
         if near_y is not None and near_y_old is not None and near_x_old is not None:
-            spike(frame_idx, drift_down, near_y - near_y_old)
-            spike(frame_idx, drift_up, near_y_old - near_y)
-            spike(frame_idx, drift_right, near_x - near_x_old)
-            spike(frame_idx, drift_left, near_x_old - near_x)
+            spike(frame_idx, drift_down, clip(near_y - near_y_old, hover_drift))
+            spike(frame_idx, drift_up, clip(near_y_old - near_y, hover_drift))
+            spike(frame_idx, drift_right, clip(near_x - near_x_old, hover_drift))
+            spike(frame_idx, drift_left, clip(near_x_old - near_x, hover_drift))
         near_y_old, near_x_old = near_y, near_x
         if far_y is not None and far_y_old is not None and far_x_old is not None:
             far_dx = far_x - far_x_old
