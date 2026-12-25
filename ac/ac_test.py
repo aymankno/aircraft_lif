@@ -52,22 +52,23 @@ for syn in zone_synapses + window_synapses + appearance_synapses:
 print(f"\n{total_neurons} neurons and {total_synapses} synapses initialized")
 print(f"Video testing . . . {get_time()}")
 snn.stdp_setup(Apos, Aneg, positive_update=True, negative_update=False)
-snn.reset()                                                              # to clear spike history for accurate spike counts.
+snn.reset()
 
 def frame_time(f):
     times = []
     for frame in f:
         secs = int(frame / FPS)
-        times.append(f"{secs // 60}:{secs % 60:02d}")      # was: // FPS and % FPS (frame 16049 printed 17.0:26, is 8:55)
+        times.append(f"{secs // 60}:{secs % 60:02d}")
     return times
 
 def test_video(video, video_label, diagnostic_enabled, reversed):
     snn.stdp_setup(Apos, Aneg, positive_update=True, negative_update=False)
     snn.reset()
 
-    frame_num = run_model(video, reverse_video=reversed)                  # simulates the video itself (1 s chunks)
-    snn.simulate(time_steps=frames(45), callback=record_acc)                # 45 s tail so late landings can decide
+    frame_num = run_model(video, reverse_video=reversed)
+    snn.simulate(time_steps=frames(45), callback=record_acc)
     rows = snn.ispikes[0 : frame_num + frames(45)]
+    save_run(video, rows)
 
     landings    = rows[:, landing_decision[0].idx].sum()
     takeoffs    = rows[:, takeoff_decision[0].idx].sum()
@@ -129,10 +130,10 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
     flip = {"landing": "takeoff", "takeoff": "landing", "touch/go": "touch/go"}   # reversed footage
     results = {lab: {layer: [] for layer in measure} for lab in labels}
     type_charges = []
-    type_results = []                                                       # (movement, start, end, labeled type, decided type)
+    type_results = []
 
-    lag = {"takeoff": 5 * 30, "landing": 45 * 30, "touch/go": 5 * 30}
-    lead = {"takeoff": 10 * 30, "landing": 0, "touch/go": 0}
+    lag = {"takeoff": 15 * 30, "landing": 55 * 30, "touch/go": 25 * 30}
+    lead = {"takeoff": 15 * 30, "landing": 0, "touch/go": 0}                    # extended lag & leads 12/24
     
     rev_lag = {"takeoff": 10 * 30, "landing": 55 * 30, "touch/go": 15 * 30}
     rev_lead = {"takeoff": 10 * 30, "landing": 0, "touch/go": 0}
@@ -149,22 +150,22 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
                     continue
                 start, end, area, movement, direction, aircraft = [x.strip() for x in row.split(',')]
                 start, end = int(start), int(end)
-                if reversed:                                     # labels are forward frames: mirror them and swap landing/takeoff
+                if reversed: 
                     movement = flip[movement]
                     start, end = frame_num - 1 - end, frame_num - 1 - start
 
-                window = rows[max(0, start - lead[movement]):end + lag[movement]]   # max(0) so an early event can't wrap to the end
+                window = rows[max(0, start - lead[movement]):end + lag[movement]]
                 for layer, ids in measure.items():
                     avg_frame = window[:, ids].sum()
                     results[movement][layer].append(avg_frame)
                 first = {name: np.where(window[:, d[0].idx])[0] for name, d in aircraft_event_types.items()}
                 first = {name: f[0] for name, f in first.items() if len(f)}
-                decided = "/".join(n for n in first if first[n] == min(first.values())) or "none"   # first type decided in the event's window (a tie lists both)
+                decided = "/".join(n for n in first if first[n] == min(first.values())) or "none"
                 type_results.append((movement, start, end, aircraft, decided))
                 ev = np.where(window[:, event_any.idx])[0]
                 read_at = max(0, start - lead[movement]) + (ev[0] if len(ev) else 0)
                 type_charges.append({name: round(float(type_trace[read_at][k]), 2) for k, name in enumerate(aircraft_names)} if len(ev) and read_at < len(type_trace) else None)
-                if window[:, measure[movement]].sum() == 0:                 # labeled event with no decision: what each circuit did in its window
+                if window[:, measure[movement]].sum() == 0:
                     a, b = max(0, start - lead[movement]), end + lag[movement]
                     print(f"\n  MISSED {movement} {start}-{end} (window {a}-{b})")
                     for name, n in miss_watch.items():
@@ -172,7 +173,7 @@ def test_video(video, video_label, diagnostic_enabled, reversed):
 
         if diagnostic_enabled == True:
             for lab in labels:
-                if not any(results[lab].values()):          # no labeled events of this type, skip it
+                if not any(results[lab].values()):
                     continue
                 print(f"\n{lab.upper()} events:")
                 for layer, vals in results[lab].items():
@@ -208,8 +209,14 @@ for video in dec_videos:
         if is_issue == 'y':
             while True:
                 issue_time = input("\ntime: ")
-                issue_type = input("'miss' or 'misount' ")
+                if issue_time == 'q':
+                    break
+                issue_type = input("'miss' or 'miscount' ")
+                if issue_type == 'q':
+                    break
                 issue_event = input("'t', 'l', or 't/g' ")
+                if issue_event == 'q':
+                    break
                 run_diagnostic(video, issue_event, issue_type, issue_time)
     idx += 1
 
@@ -218,8 +225,10 @@ if live_troubleshoot == False:
     if is_issue == 'y':
         while True:
             video = input("\nvideo (ex. 'video11') ")
+            if video == 'q':
+                break
             issue_time = input("\ntime: ")
-            issue_type = input("'miss' or 'misount' ")
+            issue_type = input("'miss' or 'miscount' ")
             issue_event = input("'t', 'l', or 't/g' ")
             run_diagnostic(video, issue_event, issue_type, issue_time)
 

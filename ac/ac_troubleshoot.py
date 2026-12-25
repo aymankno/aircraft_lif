@@ -1,4 +1,5 @@
 # Ayman Aghel 12-24
+import ac_init
 from ac_init import *
 
 video1 = "../2026_10_08 muted/1muted.mp4"
@@ -21,46 +22,119 @@ video16 = "../DKX videos/2026_12_20/video6.MP4"
 
 FPS = 30000 / 1001
 
-def runs(a, b):
-    f = np.where(rows[a:b])[0] + a
+videos = {"video11": video11, "video12": video12, "video13": video13, "video14": video14, "video15": video15, "video16": video16}
+
+def frame_time(frame):
+    secs = frame / FPS
+    return f"{int(secs // 60)}:{int(secs % 60):02d}"
+
+def runs(rows, idx, a, b):
+    f = np.where(rows[a:b, idx])[0] + a
     if not len(f): return "-"
     br = np.where(np.diff(f) > 3)[0]
-    return " ".join(f"{s}-{e}" if e > s else f"{s}" for s, e in zip(np.r_[f[0], f[br + 1]], np.r_[f[br], f[-1]]))[:200]
+    return " ".join(f"{frame_time(s)}-{frame_time(e)}" if e > s else f"{frame_time(s)}" for s, e in zip(np.r_[f[0], f[br + 1]], np.r_[f[br], f[-1]]))[:500]
 
-watch = {"vanish_trigger": vanish_trigger, "far_vanish_trigger": far_vanish_trigger, "soon_after_vanish": soon_after_vanish,
-        "near_return": near_return, "far_return": far_return, "came_down": came_down, "climb_didnt_vanish": climb_didnt_vanish,
-        "went_around": went_around, "raw_gone": raw_gone, "window_open": window_open, "near_back": near_back, "far_back": far_back,
-        "near_seen": near_seen, "near_big": near_big, "near_takeoff_feat": near_takeoff_feat, "near_climb_acc": near_climb_accumulator,
-        "takeoff_feat": takeoff_feat, "takeoff_acc": takeoff_accumulator[0], "takeoff_gate": takeoff_gate[0], "plane_gone": plane_gone_layer[0],
-        "near_left_recent": near_left_recent, "same_plane": same_plane}
+watch = {"vanish_trigger": vanish_trigger, "far_vanish_trigger": far_vanish_trigger, "near_seen": near_seen, "far_seen": far_seen,
+        "plane_absent": plane_absent, "window_open": window_open, "touched": touched, "near_return": near_return, "far_return": far_return,
+        "near_junk": near_junk, "far_junk": far_junk, "plane_gone": plane_gone_layer[0]}
 
-miss_watch = {**watch, "near_rising": near_rising, "far_rising": far_rising, "ascent_near": ascent_near_layer[0], "ascent_far": ascent_far_layer[0],
-                        "landing_feat": landing_feat, "landing_acc": landing_accumulator[0], "landing_gate": landing_gate[0],
-                        "touch_go_feat": touch_go_feat, "touch_go_acc": touch_go_accumulator[0], "touch_go_gate": touch_go_gate[0]}
+landing_watch = {**watch, "recent_descent": recent_descent, "far_recent_descent": far_recent_descent, "far_recent_gdesc": far_recent_gdesc,
+                "ground_recent": ground_recent, "in_window": in_window, "overdue": overdue, "expired": expired, "land_now": land_now,
+                "went_around": went_around, "landing_feat": landing_feat, "landing_acc": landing_accumulator[0], "landing_gate": landing_gate[0]}
 
-lag = {"t": 5 * 30, "l": 45 * 30, "t/g": 5 * 30}
-lead = {"t": 10 * 30, "l": 0, "t/g": 0}
+takeoff_watch = {**watch, "near_rising": near_rising, "far_rising": far_rising, "soon_after_vanish": soon_after_vanish, "climb_prior": climb_prior,
+                "near_left_recent": near_left_recent, "same_plane": same_plane, "departed": departed, "tg_climb": tg_climb, "near_big": near_big,
+                "near_takeoff_feat": near_takeoff_feat, "near_climb_acc": near_climb_accumulator, "takeoff_feat": takeoff_feat,
+                "takeoff_acc": takeoff_accumulator[0], "takeoff_gate": takeoff_gate[0]}
 
-start_diff = {"t": 30 * FPS, "l": 30 * FPS, "t/g": 55 * FPS}
+touch_go_watch = {**watch, "came_down": came_down, "climb_didnt_vanish": climb_didnt_vanish, "went_around": went_around, "near_back": near_back,
+                 "far_back": far_back, "near_rising": near_rising, "far_rising": far_rising, "touch_go_feat": touch_go_feat,
+                 "touch_go_acc": touch_go_accumulator[0], "touch_go_gate": touch_go_gate[0]}
 
-def run_diagnostic(video, event, error_type, time):
-    issue_min, issue_sec = time.seperate(":")
-    issue_frame = int(((issue_min * 60) + issue_sec) * FPS)
+event_watch = {"l": landing_watch, "t": takeoff_watch, "t/g": touch_go_watch}
+decisions = {"l": landing_decision[0], "t": takeoff_decision[0], "t/g": touch_go_decision[0]}
+accumulators = {"l": landing_accumulator[0], "t": takeoff_accumulator[0], "t/g": touch_go_accumulator[0]}
 
-    start_diff = {"takeoff": 30 * FPS, "landing": 30 * FPS, "t/g": 55 * FPS}
-    frame_num = run_model(video, reverse_video=False)
-    rows = snn.ispikes[0 : frame_num + frames(45)]
+lag = {"t": 15 * 30, "l": 10 * 30, "t/g": 15 * 30}
+start_diff = {"t": 40 * FPS, "l": 65 * FPS, "t/g": 65 * FPS}
 
-    start = int(issue_frame - start_diff[event] - lead[event])
-    window = rows[max(0, start):issue_frame + lag[event]]
+saved_runs = {}
 
-    if error_type == 'miss':
-        a = max(0, start - lead[event])
-        b = issue_frame + lag[event]
-        for name, n in miss_watch.items():
-            print(f"\n{name:18s} {runs(n.idx, a, b)}")
-    elif error_type == 'miscount':
-        for name, n in watch.items():
-            print(f"{name:18s} {runs(n.idx, a, b)}")
+def save_run(video, rows):
+    saved_runs[video] = (np.packbits(rows, axis=1), rows.shape[1])
 
+def neuron_name(idx):
+    for name, value in vars(ac_init).items():
+        if getattr(value, "idx", None) == idx and type(value).__name__ == "Neuron":
+            return name
+        if isinstance(value, list) and len(value) and all(type(n).__name__ == "Neuron" for n in value):
+            for k, n in enumerate(value):
+                if n.idx == idx:
+                    return name if len(value) == 1 else f"{name}[{k}]"
+    return f"#{idx}"
 
+known = {n.idx for n in list(decisions.values()) + list(accumulators.values()) + [near_climb_accumulator]}
+for layer in (landing_layer, takeoff_layer, touch_go_layer):
+    known |= {n.idx for n in layer}
+
+def turned_on_at(rows, idx, frame):
+    while frame > 0 and rows[frame - 1, idx]:
+        frame -= 1
+    return frame
+
+def feeders(rows, idx, frame):
+    if snn.neuron_leaks[idx] == float("inf"):
+        back = 1
+    else:
+        back = int(3 * FPS)
+    fed = []
+    for pre, post, weight in zip(snn.pre_synaptic_neuron_ids, snn.post_synaptic_neuron_ids, snn.synaptic_weights):
+        if post == idx and pre != post:
+            spikes = rows[max(0, frame - back):frame, pre].sum()
+            if spikes:
+                fed.append((weight * spikes, turned_on_at(rows, pre, frame - 1), pre))
+    return sorted(fed, reverse=True)
+
+def trace_back(rows, idx, frame, steps=10):
+    last_group = None
+    for i in range(300):
+        fed = feeders(rows, idx, frame)
+        name = neuron_name(idx)
+        group = name.split("[")[0]
+        if not fed:
+            print(f"{name:22s} {frame_time(frame)}  <- encoder input")
+            return
+        if idx not in known and not name.startswith("#") and group != last_group:
+            inputs = ", ".join(f"{neuron_name(pre)} {total:+.2f} (on {frame_time(on)})" for total, on, pre in fed[:4])
+            print(f"{name:22s} {frame_time(frame)}  <- {inputs}")
+            last_group = group
+            steps -= 1
+        if steps == 0:
+            return
+        total, frame, idx = fed[0]
+
+def run_diagnostic(video, event, error_type, time_string):
+    video = videos.get(video, video)
+    if video not in saved_runs:
+        print(f"No saved run for {video}")
+        return
+    
+    packed, neuron_count = saved_runs[video]
+    rows = np.unpackbits(packed, axis=1, count=neuron_count).astype(bool)
+
+    issue_min, issue_sec = time_string.split(":")
+    issue_frame = int(((int(issue_min) * 60) + int(issue_sec)) * FPS)
+
+    a = max(1, int(issue_frame - start_diff[event]))
+    b = issue_frame + lag[event]
+    print(f"\n{frame_time(a)} - {frame_time(b)}")
+
+    for name, n in event_watch[event].items():
+        print(f"{name:18s} {runs(rows, n.idx, a, b)}")
+
+    if error_type == 'miscount':
+        fired = np.where(rows[a:b, decisions[event].idx])[0] + a
+        if len(fired):
+            frame = fired[np.argmin(abs(fired - issue_frame))]
+            print(f"\n{neuron_name(decisions[event].idx)} at {frame_time(frame)}, traced back:")
+            trace_back(rows, decisions[event].idx, frame)
