@@ -1217,6 +1217,28 @@ snn.create_synapse(grow_slow, grow_timer, -1.0)
 snn.create_synapse(grow_recent, is_hover, INH)
 snn.create_synapse(grow_slow, hover, -10.0)
 
+# Slide and float - dx / dy
+slide_left = snn.create_neuron(threshold=10, leak=0.01)
+slide_right = snn.create_neuron(threshold=10, leak=0.01)
+pair(slide_left, slide_right)
+
+float_up = snn.create_neuron(threshold=3, leak=0.01)
+float_down = snn.create_neuron(threshold=3, leak=0.01)
+pair(float_up, float_down)
+
+slide_float = snn.create_neuron(threshold=1.5, leak=0.01)        # About 20px sliding
+snn.create_synapse(slide_left, slide_float, 1.0)
+snn.create_synapse(slide_right, slide_float, 1.0)
+snn.create_synapse(float_up, slide_float, -1.2)
+snn.create_synapse(float_down, slide_float, -1.2)
+mirror(slide_float)
+
+is_taxi = latch()
+                                                             # ALSO added vetos below respective assignments (far_desc_ground, far_sink_ground)
+sf_timer, sf_out = retimer(frames(2), [slide_float])            # timer for 2s sf is OFF, out fires when done
+set_reset(is_taxi, slide_float, sf_out)
+snn.create_synapse(is_taxi, sf_timer, 1.0)
+
 # off path; NOT in standard path for aircraft.
 off_path_sec = 1
 aloft = [gate(0.5) for k in all_tiles]
@@ -1311,6 +1333,7 @@ connect(near_ground + far_ground, on_ground)
 far_on_ground = gate(0.5)
 connect(far_ground, far_on_ground)
 far_desc_ground = gate(1.5)
+snn.create_synapse(is_taxi, far_desc_ground, INH)
 snn.create_synapse(far_desc_ok, far_desc_ground, 1.0)
 snn.create_synapse(far_on_ground, far_desc_ground, 1.0, delay=2)
 far_gdesc_count, far_gdesc_timer = snn.create_neuron(threshold=5, leak=0.1), counter(frames(10))
@@ -1330,6 +1353,7 @@ for layer, w in ((descent_far_layer, 1.0), (ascent_far_layer, -1.0)):
         snn.create_synapse(step_ok, far_sink, w)
 mirror(far_sink)
 far_sink_ground = gate(1.5)
+snn.create_synapse(is_taxi, far_sink_ground, INH)
 snn.create_synapse(far_sink, far_sink_ground, 1.0)
 snn.create_synapse(far_on_ground, far_sink_ground, 1.0, delay=3)
 snn.create_synapse(crossing, far_sink_ground, INH)
@@ -1898,6 +1922,11 @@ def run_model(video, reverse_video):
         if far_y is not None and far_y_old is not None and far_x_old is not None:
             far_dx = far_x - far_x_old
             spike(frame_idx, far_dx_veto, abs(far_dx))
+            spike(frame_idx, slide_left, clip(-far_dx, 2))
+            spike(frame_idx, slide_right, clip(far_dx, 2))
+            far_dy = far_y - far_y_old
+            spike(frame_idx, float_up, clip(far_dy, 2))
+            spike(frame_idx, float_down, clip(-far_dy, 2))
             if far_dx >= 0.5:
                 for n in far_dx_right:
                     spike(frame_idx + 1, n, far_dx)
