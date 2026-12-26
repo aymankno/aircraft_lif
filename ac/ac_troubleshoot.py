@@ -20,6 +20,8 @@ video14 = "../DKX videos/2026_12_20/video4.MP4"
 video15 = "../DKX videos/2026_12_20/video5.MP4"
 video16 = "../DKX videos/2026_12_20/video6.MP4"
 
+# note: troubleshoot designed for videos11-16, likely will face an error if 1-10 tried. 1-10 have dedicated CSVs, so error detection is autonomous (prints automatically)
+
 FPS = 30000 / 1001
 
 videos = {"video11": video11, "video12": video12, "video13": video13, "video14": video14, "video15": video15, "video16": video16}
@@ -113,11 +115,50 @@ def trace_back(rows, idx, frame, steps=10):
             return
         total, frame, idx = fed[0]
 
+def check_valid(video, event, error_type, time_string):
+    valid_events = "t", "l", "t/g"
+    str_videos = 'video11', 'video12', 'video13', 'video14', 'video15', 'video16'
+    is_break = False
+    is_invalid = False
+
+    if video is None and event is None and error_type is None and time_string is None:
+        is_break = True
+
+    if video is 'q' or event is 'q' or error_type is 'q' or time_string is 'q':
+        is_break = True
+
+    elif video is None or event is None or error_type is None or time_string is None:
+        print("ERROR: one or more inputs were empty.")
+        is_invalid = True
+
+    if video not in str_videos:
+        print(f"{video} is an invalid video. Should be in format 'videoXX")
+        is_invalid = True
+
+    if event not in valid_events:
+        print(f"{event} is an invalid event; 't', 'l', or 't/g'")
+        is_invalid = True
+
+    if error_type is not 'miscount' or 'miss':
+        print(f"{error_type} is an invalid error type; 'miss' or 'miscount'")
+        is_invalid = True
+
+    if ':' not in time_string:
+        print(f"{time_string} is an invalid time; should be in x:xx format")
+        is_invalid = True
+
+    return is_invalid, is_break
+
+
 def run_diagnostic(video, event, error_type, time_string):
     video = videos.get(video, video)
     if video not in saved_runs:
         print(f"No saved run for {video}")
         return
+
+    invalid, is_break = check_valid(video, event, error_type, time_string)
+    if invalid or is_break:
+        return is_break
     
     packed, neuron_count = saved_runs[video]
     rows = np.unpackbits(packed, axis=1, count=neuron_count).astype(bool)

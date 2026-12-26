@@ -209,15 +209,11 @@ for video in dec_videos:
         if is_issue == 'y':
             while True:
                 issue_time = input("\ntime: ")
-                if issue_time == 'q':
-                    break
                 issue_type = input("'miss' or 'miscount' ")
-                if issue_type == 'q':
-                    break
                 issue_event = input("'t', 'l', or 't/g' ")
-                if issue_event == 'q':
+                is_break = run_diagnostic(video, issue_event, issue_type, issue_time)
+                if is_break:
                     break
-                run_diagnostic(video, issue_event, issue_type, issue_time)
     idx += 1
 
 if live_troubleshoot == False:
@@ -225,12 +221,12 @@ if live_troubleshoot == False:
     if is_issue == 'y':
         while True:
             video = input("\nvideo (ex. 'video11') ")
-            if video == 'q':
-                break
             issue_time = input("\ntime: ")
             issue_type = input("'miss' or 'miscount' ")
             issue_event = input("'t', 'l', or 't/g' ")
-            run_diagnostic(video, issue_event, issue_type, issue_time)
+            is_break = run_diagnostic(video, issue_event, issue_type, issue_time)
+            if is_break:
+                break
 
 
 idx = 1
