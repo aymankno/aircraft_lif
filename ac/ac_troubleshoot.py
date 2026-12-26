@@ -124,7 +124,7 @@ def check_valid(video, event, error_type, time_string):
     if video is None and event is None and error_type is None and time_string is None:
         is_break = True
 
-    if video is 'q' or event is 'q' or error_type is 'q' or time_string is 'q':
+    if video == 'q' or event == 'q' or error_type == 'q' or time_string == 'q':
         is_break = True
 
     elif video is None or event is None or error_type is None or time_string is None:
@@ -139,7 +139,7 @@ def check_valid(video, event, error_type, time_string):
         print(f"{event} is an invalid event; 't', 'l', or 't/g'")
         is_invalid = True
 
-    if error_type is not 'miscount' or 'miss':
+    if error_type != 'miscount' or 'miss':
         print(f"{error_type} is an invalid error type; 'miss' or 'miscount'")
         is_invalid = True
 
