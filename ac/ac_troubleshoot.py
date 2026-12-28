@@ -41,6 +41,8 @@ watch = {"vanish_trigger": vanish_trigger, "far_vanish_trigger": far_vanish_trig
         "near_junk": near_junk, "far_junk": far_junk, "plane_gone": plane_gone_layer[0]}
 
 landing_watch = {**watch, "recent_descent": recent_descent, "far_recent_descent": far_recent_descent, "far_recent_gdesc": far_recent_gdesc,
+                "far_sink": far_sink, "far_sink_ground": far_sink_ground, "far_desc_ok": far_desc_ok, "far_desc_ground": far_desc_ground,
+                "far_gdesc_count": far_gdesc_count, "far_on_ground": far_on_ground, "is_taxi": is_taxi, "crossing": crossing,
                 "ground_recent": ground_recent, "in_window": in_window, "overdue": overdue, "expired": expired, "land_now": land_now,
                 "went_around": went_around, "landing_feat": landing_feat, "landing_acc": landing_accumulator[0], "landing_gate": landing_gate[0]}
 
@@ -117,21 +119,23 @@ def trace_back(rows, idx, frame, steps=10):
 
 def check_valid(video, event, error_type, time_string):
     valid_events = "t", "l", "t/g"
-    str_videos = 'video11', 'video12', 'video13', 'video14', 'video15', 'video16'
     is_break = False
     is_invalid = False
 
-    if video is None and event is None and error_type is None and time_string is None:
+    if not video and not event and not error_type and not time_string:
         is_break = True
 
-    if video == 'q' or event == 'q' or error_type == 'q' or time_string == 'q':
+    elif video == 'q' or event == 'q' or error_type == 'q' or time_string == 'q':
         is_break = True
 
-    elif video is None or event is None or error_type is None or time_string is None:
+    elif not video or not event or not error_type or not time_string:
         print("ERROR: one or more inputs were empty.")
         is_invalid = True
 
-    if video not in str_videos:
+    if is_break or is_invalid:
+        return is_invalid, is_break
+
+    if video not in videos and video not in videos.values():
         print(f"{video} is an invalid video. Should be in format 'videoXX")
         is_invalid = True
 
@@ -139,7 +143,7 @@ def check_valid(video, event, error_type, time_string):
         print(f"{event} is an invalid event; 't', 'l', or 't/g'")
         is_invalid = True
 
-    if error_type != 'miscount' or 'miss':
+    if error_type not in ('miss', 'miscount'):
         print(f"{error_type} is an invalid error type; 'miss' or 'miscount'")
         is_invalid = True
 
@@ -151,14 +155,14 @@ def check_valid(video, event, error_type, time_string):
 
 
 def run_diagnostic(video, event, error_type, time_string):
-    video = videos.get(video, video)
-    if video not in saved_runs:
-        print(f"No saved run for {video}")
-        return
-
     invalid, is_break = check_valid(video, event, error_type, time_string)
     if invalid or is_break:
         return is_break
+
+    video = videos.get(video, video)
+    if video not in saved_runs:
+        print(f"No saved run for {video}")
+        return False
     
     packed, neuron_count = saved_runs[video]
     rows = np.unpackbits(packed, axis=1, count=neuron_count).astype(bool)
