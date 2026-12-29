@@ -73,12 +73,16 @@ def retimer(n, restarts):
     return c, t
 
 def pair(a, b, resets=()):
+    cancel = []
     for x, y in ((a, b), (b, a)):
         g = gate(0.5)
         snn.create_synapse(x, g, 1.0)
         snn.create_synapse(g, y, snn.neuron_thresholds[x.idx])
         for r in resets:
             snn.create_synapse(r, g, INH, delay=2)
+        cancel.append(g)
+    snn.create_synapse(cancel[0], cancel[1], INH, delay=2)
+    snn.create_synapse(cancel[1], cancel[0], INH, delay=2)
 
 def mirror(n):
     i = n.idx
@@ -1231,12 +1235,23 @@ snn.create_synapse(slide_left, slide_float, 1.0)
 snn.create_synapse(slide_right, slide_float, 1.0)
 snn.create_synapse(float_up, slide_float, -1.2)
 snn.create_synapse(float_down, slide_float, -1.2)
-mirror(slide_float)
+float_slide = snn.create_neuron(threshold=1.5, leak=0.01)
+snn.create_synapse(slide_left, float_slide, -1.0)
+snn.create_synapse(slide_right, float_slide, -1.0)
+snn.create_synapse(float_up, float_slide, 1.2)
+snn.create_synapse(float_down, float_slide, 1.2)
+slide_won, float_won = gate(0.5), gate(0.5)
+snn.create_synapse(slide_float, slide_won, 1.0)
+snn.create_synapse(float_slide, float_won, 1.0)
+snn.create_synapse(slide_won, float_slide, 1e3)
+snn.create_synapse(float_won, slide_float, 1e3)
+snn.create_synapse(slide_won, float_won, INH, delay=2)
+snn.create_synapse(float_won, slide_won, INH, delay=2)
 
 is_taxi = latch()
-                                                             # ALSO added vetos below respective assignments (far_desc_ground, far_sink_ground)
-sf_timer, sf_out = retimer(frames(2), [slide_float])            # timer for 2s sf is OFF, out fires when done
-set_reset(is_taxi, slide_float, sf_out)
+                                                             # ALSO added vetos below assignments (far_desc_ground, far_sink_ground)
+sf_timer, sf_out = retimer(frames(2), [slide_won])            # timer for 2s sf is OFF, out fires when done
+set_reset(is_taxi, slide_won, sf_out)
 snn.create_synapse(is_taxi, sf_timer, 1.0)
 
 # off path; NOT in standard path for aircraft.
