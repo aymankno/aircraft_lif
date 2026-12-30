@@ -1,3 +1,4 @@
 .DS_Store
 trained_network.npz
 ac/__pycache__/
+.vscode/tasks.json
