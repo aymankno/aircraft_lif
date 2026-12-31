@@ -1,200 +1,155 @@
 import akida
+import sys
+from pathlib import Path
+from collections import defaultdict
 import numpy as np
-from superneuromat import SNN
 
-snm = SNN()
+HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent / "ac"))
+
+import ac_init
+from ac_init import snn as snm
+
+translating = True
+use_akd = False
+video = str(HERE.parent / "video1.MP4")
+net = None
 
 class snn:
-    neurons = {}
+    now = 0
+    external = set()      # External is all neurons getting input from raw values; EXTERNAL from network. input layers
+    pi_spikes = defaultdict(list)
+    fired = {}
 
-    akida_neurons = {}
-    akida_neuron_specs = {}
-    akida_synapses = []
-    akida_syn_specs = []
+    def add_spike(t, n, v, exist=None):
+        snn.external.add(n.idx)
+        snn.pi_spikes[t + snn.now].append((n.idx, v))
 
-    pi_neurons = {}
-    pi_neuron_specs = {}
-    pi_synapses = []
-    pi_syn_specs = []
 
-    cross_synapses = []
-    cross_syn_specs = []
+    def classify(external, enable):
+        leak, refr = np.array(snm.neuron_leaks, float), np.array(snm.neuron_refractory_periods)
+        learns = set(np.array(snm.post_synaptic_neuron_ids)[enable].tolist())
+        return {i for i in range(len(leak)) if np.isinf(leak[i]) and refr[i] == 0
+                and i not in learns and i not in external}
 
-    def akida_neuron(n, threshold=1.0):
-        spec = {"idx": n.idx, "threshold": float(threshold)}
-        snn.akida_neuron_specs[n.idx] = spec
-        return spec
 
-    def akida_synapse(a, b, weight):
-        spec = {"pre": a.idx, "post": b.idx, "weight": float(weight)}
-        snn.akida_syn_specs.append(spec)
-        return spec
+    def quantize(w, th):
+        pos = w[w > 0].sum()
+        if pos <= th:
+            return None
+        c = np.maximum(w, -pos)
+        for k in range(7, 0, -1):
+            s = k / np.abs(c).max()
+            q, T = np.round(c * s), np.floor(th * s + 1e-9)
+            if np.allclose(q, c * s):
+                return q, T
+            if len(w) <= 10:
+                combos = (np.arange(2 ** len(w))[:, None] >> np.arange(len(w))) & 1
+                if np.array_equal(combos @ w > th, combos @ q > T):
+                    return q, T
+        return None
 
-    def step_akida(model, pre, post, spiking):
-        x = np.zeros((1, 1, 1, len(pre)), dtype=np.uint8)
-        for idx in spiking:
-            if idx in pre:
-                x[0, 0, 0, pre.index(idx)] = 1
 
-        out = model.forward(x)
-        return [post[i] for i in np.flatnonzero(out[0, 0, 0] > 0)]
+    def build_akida(akd, pre, post, w, delay, thr):
+        import akida
+        keep = {}
+        for i in sorted(akd):
+            s = np.flatnonzero(post == i)
+            q = snn.quantize(w[s], thr[i]) if len(s) else None
+            if q is not None:
+                keep[i] = (s, *q)
 
-    def step_pi(pi, spiking, external=()):
-        V, reset = pi["V"], pi["reset"]
+        ids = np.array(list(keep))
+        inputs = sorted({(int(pre[j]), int(delay[j])) for s, _, _ in keep.values() for j in s})
+        row = {p: r for r, p in enumerate(inputs)}
+        W = np.zeros((1, 1, len(inputs), len(ids)), dtype=np.int8)
+        for col, (s, q, T) in enumerate(keep.values()):
+            for j, x in zip(s, q):
+                W[0, 0, row[(int(pre[j]), int(delay[j]))], col] = x
 
-        d = V - reset                       # LEAK
-        V[:] = reset + np.sign(d) * np.maximum(np.abs(d) - pi["leak"], 0)
+        model = akida.Model()
+        model.add(akida.InputData(input_shape=(1, 1, len(inputs)), input_bits=1))
+        model.add(akida.FullyConnected(units=len(ids), weights_bits=4, act_bits=1))
+        model.layers[-1].set_variable("weights", W)
+        model.layers[-1].set_variable("threshold", np.array([k[2] for k in keep.values()], np.int32))
+        if akida.devices():
+            model.map(akida.devices()[0])
+        return model, inputs, ids
 
-        rows = [pi["row"][i] for i in spiking if i in pi["row"]]        # weighted input:
-        if rows:
-            V += pi["W"][rows].sum(axis=0)
-        for idx, v in external:
-            V[pi["col"][idx]] += v
 
-        resting = pi["cooldown"] > 0
-        V[resting] = reset[resting]
-        fired = ~resting & (V > pi["threshold"])
-        V[fired] = reset[fired]
-        pi["cooldown"][resting] -= 1
-        pi["cooldown"][fired] = pi["refractory"][fired]
+    def build():
+        pre, post = np.array(snm.pre_synaptic_neuron_ids), np.array(snm.post_synaptic_neuron_ids)
+        w, enable = np.array(snm.synaptic_weights, float), np.array(snm.enable_stdp, bool)
+        thr = np.array(snm.neuron_thresholds, float)
 
-        return [pi["post"][i] for i in np.flatnonzero(fired)]
+        delay = np.array(snm.synaptic_delays, int)
 
-    def pi_neuron(n, threshold, leak, reset_state, refractory_period, refractory_state, initial_state):
-        spec = {"idx": n.idx, "threshold": float(threshold), "leak": float(leak), "reset_state": float(reset_state), "refractory_period": refractory_period, "refractory_state": refractory_state, "initial_state": initial_state}
-        snn.pi_neuron_specs[n.idx] = spec
-        return spec
-
-    def pi_synapse(a, b, weight):
-        spec = {"pre": a.idx, "post": b.idx, "weight": float(weight)}
-        snn.pi_syn_specs.append(spec)
-        return spec
-
-    def cross_synapse(a, b, weight):
-        spec = {"pre": a.idx, "post": b.idx, "weight": float(weight)}
-        snn.cross_syn_specs.append(spec)
-
-    @staticmethod
-    def create_neuron(threshold, leak=1e6, reset_state=0.0,
-                    refractory_period=None, refractory_state=None,
-                    initial_state=0.0):
-        
-        n = snm.create_neuron(
-            threshold=threshold,
-            leak=np.inf if leak is None else leak,
-            reset_state=reset_state,
-            refractory_period=refractory_period or 0,
-            refractory_state=refractory_state or 0,
-            initial_state=initial_state,
-        )
-
-        is_lif = any(x is not None for x in (leak, refractory_period, refractory_state))
-
-        if not is_lif:
-            snn.akida_neuron(n, threshold)
-        if is_lif:
-            snn.pi_neuron(n, threshold, np.inf if leak is None else leak, reset_state, refractory_period or 0, refractory_state or 0, initial_state)
-
-        snn.neurons[n.idx] = n
-        (snn.pi_neurons if is_lif else snn.akida_neurons)[n.idx] = n
+        n = {
+            "pre": pre, "post": post, "w": w, "thr": thr,
+            "leak": np.array(snm.neuron_leaks, float),
+            "refr": np.array(snm.neuron_refractory_periods, int),
+            "V": np.zeros(len(thr)),
+            "cool": np.zeros(len(thr), int),
+            "learn": np.flatnonzero(enable),
+            "on_pi": np.ones(len(thr), bool),
+            "groups": {int(d): np.flatnonzero(delay == d) for d in np.unique(delay)},
+            "keep": max(int(delay.max()), len(ac_init.Apos)) + 1,
+            "model": None,
+        }
+        akd = snn.classify(snn.external, enable)
+        if use_akd:
+            n["model"], n["akd_in"], n["akd_ids"] = snn.build_akida(akd, pre, post, w, delay, thr)
+            n["on_pi"][n["akd_ids"]] = False
+        print("AKD candidates:", len(akd), "of", len(thr), "| on Pi now:", n["on_pi"].sum())
         return n
-    
-    @staticmethod
-    def create_synapse(a, b, weight, stdp=False):
-        syn_invalid = a.idx not in snn.neurons or b.idx not in snn.neurons
-        if syn_invalid:
-            raise ValueError("1 or more neurons is invalid. Did you input a synapse?")
-        
-        syn = snm.create_synapse(a, b, weight)
-
-        akida_syn = a.idx in snn.akida_neurons and b.idx in snn.akida_neurons
-        pi_syn = a.idx in snn.pi_neurons and b.idx in snn.pi_neurons
-        cross_syn = akida_syn is False and pi_syn is False
 
 
-        if akida_syn == True:
-            snn.akida_synapse(a, b, weight)             # not sure about how to implement STDP yet
-            snn.akida_synapses.append(syn)
-        if pi_syn == True:
-            snn.pi_synapse(a, b, weight)
-            snn.pi_synapses.append(syn)
-        if cross_syn == True:
-            snn.cross_synapse(a, b, weight)
-            snn.cross_synapses.append(syn)
+    def simulate(time_steps=1, callback=None, **kw):
+        print("frame", snn.now, flush=True)
+        global net
+        if net is None:
+            net = snn.build()
+        n, size = net, len(net["thr"])
 
-        return syn
+        for tick in range(time_steps):
+            t = snn.now
+            ago = lambda d: snn.fired.get(t - d, np.zeros(size, bool))
 
-    akd_spikes = []
-    pi_spikes = []
+            total = np.zeros(size)
+            for d, idx in n["groups"].items():
+                hit = idx[ago(d)[n["pre"][idx]]]
+                total += np.bincount(n["post"][hit], weights=n["w"][hit], minlength=size)
+            for i, v in snn.pi_spikes.pop(t, []):
+                total[i] += v
+                n["on_pi"][i] = True
 
-    def add_spike(t, n, v):
-        snm.add_spike(t, n, v)
+            V = np.sign(n["V"]) * np.maximum(np.abs(n["V"]) - n["leak"], 0) + total       # LEAK
+            out = (V > n["thr"]) & (n["cool"] == 0) & n["on_pi"]
+            n["cool"] = np.where(out, n["refr"], np.maximum(n["cool"] - 1, 0))
+            V[out] = 0
+            n["V"] = V
 
-        if n.idx in snn.akida_neurons:              # This means I could add refractory to the AKD; not FULLY in yet. 
-            spike = {"time": t, "neuron": n.idx, "voltage": v}
-            snn.akd_spikes.append(spike)
-        elif n.idx in snn.pi_neurons:
-            spike = {"time": t, "neuron": n.idx, "voltage": v}
-            snn.pi_spikes.append(spike)
+            if n["model"] is not None:              # This means I could add refractory to the AKD; not FULLY in yet.
+                x = np.array([ago(d)[p] for p, d in n["akd_in"]], np.uint8).reshape(1, 1, 1, -1)
+                result = n["model"].forward(x)[0, 0, 0] > 0
+                use = ~n["on_pi"][n["akd_ids"]]
+                out[n["akd_ids"][use]] = result[use]
 
-    pi_fired = []
-    akd_last = {}
+            L = n["learn"][out[n["post"][n["learn"]]]]
+            for i, a in enumerate(ac_init.Apos):
+                n["w"][L[ago(i + 1)[n["pre"][L]]]] += a
 
-    def run_akida_step(t, model, pre, post):
-        recent = snn.akida_spikes + snn.pi_fired
-        on = {s["neuron"] for s in recent if 0 <= t - s["time"] <= 1}
-        fired = [i for i in snn.step_akida(model, pre, post, on)
-                if i not in snn.akd_last or t - snn.akd_last[i] >= 2]
-        for i in fired:
-            snn.akd_last[i] = t
-        return fired
+            snn.fired[t] = out
+            snn.fired.pop(t - n["keep"], None)
+            snm.spike_train.append(out)
+            snm._internal_states = V
+            if callback:
+                callback(snm, tick, time_steps)
+            snn.now += 1
 
+if translating:
+    snm.add_spike = snn.add_spike
+    snm.simulate = snn.simulate
 
-def build_akida():
-    pre  = sorted({s["pre"] for s in snn.akida_syn_specs})
-    post = sorted({s["post"] for s in snn.akida_syn_specs})
-    if set(pre) & set(post):
-        raise ValueError("Neuron is both pre and post")
-
-    w = np.zeros((1, 1, len(pre), len(post)))   # (x, y, inputs, neurons); x y ALWAYS 1, 1
-    for s in snn.akida_syn_specs:
-        w[0, 0, pre.index(s["pre"]), post.index(s["post"])] = s["weight"]
-
-    scale = 7 / max(np.abs(w).max(), 1e-9)      # -7 to 7 for akd
-    th = np.array([snn.akida_neuron_specs[i]["threshold"] for i in post])
-
-    model = akida.Model()
-    model.add(akida.InputData(input_shape=(1, 1, len(pre)), input_bits=1))
-    model.add(akida.FullyConnected(units=len(post), weights_bits=4, act_bits=1))
-
-    fc = model.layers[-1]
-    fc.set_variable("weights", np.round(w * scale).astype(np.int8))
-    fc.set_variable("threshold", np.round(th * scale).astype(np.int32))
-    return model, pre, post
-
-def build_pi():
-    post = sorted(snn.pi_neurons)
-    pre = sorted({s["pre"] for s in snn.pi_syn_specs})
-    row = {idx: i for i, idx in enumerate(pre)}
-    col = {idx: i for i, idx in enumerate(post)}
-
-    W = np.zeros((len(pre), len(post)))
-    for s in snn.pi_syn_specs: 
-        W[row[s["pre"]], col[s["post"]]] = s["weight"]
-
-    ns = [snn.neurons[i] for i in post]
-    reset = np.array([n.reset_state for n in ns], dtype=float)
-
-    specs = [snn.pi_neuron_specs[i] for i in post]
-    return {
-        "W": W, "row": row, "col": col, "post": post,
-        "V": np.array([s["initial_state"] for s in specs], dtype=float),
-        "reset": np.array([s["reset_state"] for s in specs], dtype=float),
-        "threshold": np.array([s["threshold"] for s in specs], dtype=float),
-        "leak": np.array([s["leak"] for s in specs], dtype=float),
-        "refractory": np.array([s["refractory_period"] for s in specs], dtype=int),
-        "cooldown": np.array([s["refractory_state"] for s in specs], dtype=int),
-    }
-
-build_akida()
-build_pi()
+ac_init.run_model(video, False)
+np.save(HERE / ("translated.npy" if translating else "snm.npy"), np.array(snm.spike_train, dtype=bool))
