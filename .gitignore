@@ -5,3 +5,10 @@ ac/__pycache__/
 video1.MP4
 .gitignore
 akida/translated.npy
+.gitignore
+videos/video11.MP4
+videos/video12.MP4
+videos/video13.MP4
+videos/video14.MP4
+videos/video15.MP4
+videos/video16.MP4
